@@ -1,235 +1,234 @@
-// The range, the bow and the player's own hand, drawn with three.js.
+// The range is a set of path-traced pictures wrapped around the archer. The bow, arrows, glove,
+// pennants, leaves and dust are live 3D, lit by the same sky so they sit in the picture.
 import * as T from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 export const DIST = 18, FACE = 0.61, TY = 1.35, EYE = 1.6;
-const V = (x, y, z) => new T.Vector3(x, y, z);
-const lerp = (a, b, k) => a + (b - a) * k;
-const rnd = s => () => (s = (s * 16807) % 2147483647) / 2147483647;
-const BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12], [13, 14], [14, 15], [15, 16], [17, 18], [18, 19], [19, 20], [0, 5], [0, 17], [5, 9], [9, 13], [13, 17], [1, 5]];
+const V = (x, y, z) => new T.Vector3(x, y, z), lerp = (a, b, k) => a + (b - a) * k, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const ease = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const SUN = V(-0.887, 0.292, 0.358), RAD = Math.PI / 180, ART = 'art/';
+const Std = o => new T.MeshStandardMaterial(o);
 
-const flat = (c, o) => new T.MeshLambertMaterial({ color: c, flatShading: true, ...o });
+/* ---------- loading ---------- */
+const tl = new T.TextureLoader(), get = (l, f) => new Promise((ok, no) => l.load(ART + f, ok, undefined, () => no(new Error('missing ' + f))));
+async function tex(f, { col = false, rep = 0, raw = false } = {}) { const t = await get(tl, f + '.webp'); if (col && !raw) t.colorSpace = T.SRGBColorSpace; if (rep) { t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(rep, rep); } t.anisotropy = 4; return t; }
 
-function faceTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 1024; const g = c.getContext('2d');
-  g.fillStyle = '#efe9dc'; g.fillRect(0, 0, 1024, 1024);
-  const col = ['#fbfbf8', '#fbfbf8', '#23262b', '#23262b', '#2f9bd8', '#2f9bd8', '#e23a3f', '#e23a3f', '#ffd12e', '#ffd12e'];
-  for (let i = 0; i < 10; i++) { g.beginPath(); g.arc(512, 512, 504 * (1 - i / 10), 0, 7); g.fillStyle = col[i]; g.fill(); g.lineWidth = 2.5; g.strokeStyle = i === 3 ? '#fbfbf8' : '#1c1f24'; g.stroke(); }
-  g.beginPath(); g.arc(512, 512, 25, 0, 7); g.lineWidth = 2; g.stroke();
-  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; return t;
+/* ---------- the arrow ---------- */
+const L = 0.74; let arrowKit = null;
+function arrowParts(feather) {
+  const c = document.createElement('canvas'); c.width = 32; c.height = 1024; const g = c.getContext('2d'); // v runs from the point to the nock
+  g.fillStyle = '#c99a5c'; g.fillRect(0, 0, 32, 1024); for (let i = 0; i < 260; i++) { g.fillStyle = i & 1 ? 'rgba(96,58,24,.16)' : 'rgba(255,224,170,.16)'; g.fillRect(Math.random() * 32, Math.random() * 1024, 1 + Math.random() * 2, 60 + Math.random() * 260); }
+  const band = (y, h, s) => { g.fillStyle = s; g.fillRect(0, y, 32, h); }; band(0, 26, '#1c1512'); band(205, 74, '#7d1016'); band(200, 5, '#d9a63f'); band(279, 5, '#d9a63f'); band(292, 9, '#15181c'); band(306, 4, '#d9a63f');
+  const wood = new T.CanvasTexture(c); wood.colorSpace = T.SRGBColorSpace;
+  const vane = new T.PlaneGeometry(0.118, 0.0235, 10, 3), p = vane.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i) + 0.01175, x = p.getX(i); p.setXYZ(i, x, y, 0.35 * y * y / 0.0235 * (0.4 + x * 3)); } vane.computeVertexNormals(); vane.rotateY(-Math.PI / 2);
+  const pt = [[0, 0.046], [0.0012, 0.04], [0.0034, 0.022], [0.0046, 0.013], [0.0046, 0.002], [0.0036, 0]].map(([x, y]) => new T.Vector2(x, y)), vm = c => Std({ map: feather, color: c, alphaTest: 0.42, side: T.DoubleSide, roughness: 0.85, envMapIntensity: 1.1 });
+  return { shaft: new T.CylinderGeometry(0.0034, 0.0034, L, 12, 1), wood: Std({ map: wood, color: 0xc9a27c, roughness: 0.38 }), vane, hens: vm(0x9c0a12), cock: vm(0xf0c66a), tip: new T.LatheGeometry(pt, 16), steel: Std({ color: 0xb9bcc0, metalness: 1, roughness: 0.24 }), nock: new T.CapsuleGeometry(0.0037, 0.009, 4, 10), bone: Std({ color: 0x2a1d16, roughness: 0.3 }) };
 }
-
-function strawTexture() {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 128; const g = c.getContext('2d'), r = rnd(7);
-  g.fillStyle = '#c9a65a'; g.fillRect(0, 0, 512, 128);
-  for (let i = 0; i < 1500; i++) { g.strokeStyle = ['#e2c67e', '#a98643', '#d5b468', '#8f6f35'][i & 3]; g.globalAlpha = 0.55; const x = r() * 512, y = r() * 128; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 14 + r() * 26, y + r() * 5 - 2.5); g.stroke(); }
-  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; return t;
-}
-
-export function makeArrow(scale = 1) {
-  const g = new T.Group(), L = 0.74;
-  const rod = (r, l, z, m) => { const q = new T.Mesh(new T.CylinderGeometry(r, r, l, 8), m); q.rotation.x = Math.PI / 2; q.position.z = z; g.add(q); return q; };
-  rod(0.0034 * scale, L, -L / 2, flat(0xe9d9b0)); rod(0.0042 * scale, 0.012, -0.004, flat(0xffd12e)); rod(0.0039 * scale, 0.05, -0.15, flat(0x1d3557));
-  const tip = new T.Mesh(new T.ConeGeometry(0.0055 * scale, 0.03, 8), flat(0x8b949e)); tip.rotation.x = -Math.PI / 2; tip.position.z = -L - 0.013; g.add(tip);
-  for (let i = 0; i < 3; i++) {
-    const s = new T.BufferGeometry(); const h = 0.021 * scale;
-    s.setAttribute('position', new T.Float32BufferAttribute([0, 0, -0.022, 0, h, -0.03, 0, 0, -0.115, 0, h, -0.03, 0, h * 0.75, -0.075, 0, 0, -0.115], 3)); s.computeVertexNormals();
-    const f = new T.Mesh(s, new T.MeshLambertMaterial({ color: i ? 0xe23a3f : 0xffd12e, side: T.DoubleSide })); const p = new T.Group(); p.add(f); p.rotation.z = i * Math.PI * 2 / 3; g.add(p);
-  }
+/** Points down -z with its nock at the origin. The inner body turns about the point, for the shudder on impact. */
+export function makeArrow() {
+  const k = arrowKit, g = new T.Group(), b = new T.Group(), m = new T.Group(); b.position.z = -L; m.position.z = L; g.add(b); b.add(m); g.userData = { body: b, fat: m };
+  const add = (geo, mat, z, rx = 0) => { const q = new T.Mesh(geo, mat); q.position.z = z; q.rotation.x = rx; q.castShadow = true; m.add(q); return q; };
+  add(k.shaft, k.wood, -L / 2, Math.PI / 2); add(k.tip, k.steel, -L, -Math.PI / 2); add(k.nock, k.bone, 0.002, Math.PI / 2);
+  for (let i = 0; i < 3; i++) { const p = new T.Group(), f = new T.Mesh(k.vane, i ? k.hens : k.cock); f.position.set(0, 0.0032, -0.09); f.castShadow = true; p.add(f); p.rotation.z = i * Math.PI * 2 / 3; m.add(p); }
   return g;
 }
 
-/** A limb whose corners are moved every frame, so it really bends. */
-class Limb {
-  constructor(sign, mat) {
-    this.n = 16; this.sign = sign; const n = this.n, idx = [];
-    this.pos = new Float32Array((n + 1) * 4 * 3);
-    for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { const a = i * 4 + k, b = i * 4 + (k + 1) % 4; if (sign > 0) idx.push(a, b, a + 4, b, b + 4, a + 4); else idx.push(a, a + 4, b, b, a + 4, b + 4); }
-    this.g = new T.BufferGeometry(); this.g.setAttribute('position', new T.BufferAttribute(this.pos, 3)); this.g.setIndex(idx);
-    this.mesh = new T.Mesh(this.g, mat); this.mesh.frustumCulled = false; this.tip = V(0, 0, 0);
+/* ---------- the bow: one long shape, blended between resting and fully drawn ---------- */
+function limbAt(a, p) {
+  if (a < 0.2) return [a / 0.2 * 0.09, -0.010 + 0.006 * ease(0.08, 0.2, a)];
+  const t = (a - 0.2) / 0.8, u = 1 - t, A = [0.09, -0.004], B = [lerp(0.235, 0.215, p), lerp(-0.075, -0.045, p)], C = [lerp(0.355, 0.32, p), lerp(0.055, 0.12, p)], D = [lerp(0.43, 0.385, p), lerp(0.03, 0.135, p)];
+  return [0, 1].map(k => u * u * u * A[k] + 3 * u * u * t * B[k] + 3 * u * t * t * C[k] + t * t * t * D[k]);
+}
+function loft(s0, s1, rows, cols, size, p) {
+  const P = [], UV = [], I = [], pw = (v, e) => Math.sign(v) * Math.abs(v) ** e;
+  for (let i = 0; i <= rows; i++) {
+    const s = lerp(s0, s1, i / rows), a = Math.abs(s), g = Math.sign(s) || 1, e = 0.004, [y, z] = limbAt(a, p), q = limbAt(Math.min(1, a + e), p), r = limbAt(Math.max(0, a - e), p); let ty = q[0] - r[0], tz = q[1] - r[1]; const n = Math.hypot(ty, tz) || 1; ty /= n; tz /= n;
+    const { w, h, x, k } = size(s, a);
+    for (let j = 0; j <= cols; j++) { const th = j / cols * Math.PI * 2, f = 1 + (k ? k(s, j / cols) : 0), cx = pw(Math.cos(th), 0.72) * w * f, cz = pw(Math.sin(th), 0.72) * h * f; P.push(x + cx, g * (y - tz * cz), z + ty * cz); UV.push(j / cols, 1 - (s + 1) / 2); }
   }
-  bend(p) {
-    // Root on the riser, belly curve, then the recurve flick at the tip.
-    const A = [0.09, -0.004], B = [lerp(0.235, 0.215, p), lerp(-0.075, -0.045, p)], C = [lerp(0.355, 0.32, p), lerp(0.055, 0.12, p)], D = [lerp(0.43, 0.385, p), lerp(0.03, 0.135, p)];
-    const at = t => { const u = 1 - t; return [0, 1].map(k => u * u * u * A[k] + 3 * u * u * t * B[k] + 3 * u * t * t * C[k] + t * t * t * D[k]); };
-    for (let i = 0; i <= this.n; i++) {
-      const t = i / this.n, q = at(t), r = at(Math.min(1, t + 0.02)), s = at(Math.max(0, t - 0.02));
-      let ty = r[0] - s[0], tz = r[1] - s[1]; const l = Math.hypot(ty, tz) || 1; ty /= l; tz /= l;
-      const w = lerp(0.0165, 0.0065, t * t), h = lerp(0.0065, 0.0034, t), c = [[-w, -h], [w, -h], [w, h], [-w, h]];
-      for (let k = 0; k < 4; k++) { const o = (i * 4 + k) * 3; this.pos[o] = c[k][0] + 0.03 * (1 - t) ** 2; this.pos[o + 1] = this.sign * (q[0] - tz * c[k][1]); this.pos[o + 2] = q[1] + ty * c[k][1]; }
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) { const a = i * (cols + 1) + j, b = a + cols + 1; I.push(a, b, a + 1, b, b + 1, a + 1); }
+  const G = new T.BufferGeometry(); G.setAttribute('position', new T.Float32BufferAttribute(P, 3)); G.setAttribute('uv', new T.Float32BufferAttribute(UV, 2)); G.setIndex(I); G.computeVertexNormals();
+  const N = G.attributes.normal; for (let i = 0; i <= rows; i++) { const a = i * (cols + 1), b = a + cols; for (const f of ['X', 'Y', 'Z']) { const m = (N['get' + f](a) + N['get' + f](b)) / 2; N['set' + f](a, m); N['set' + f](b, m); } } return G;
+}
+const bowSize = (s, a) => {
+  const l = ease(0.17, 0.33, a), t = Math.max(0, (a - 0.33) / 0.67), shelf = ease(-0.035, 0.03, s) * (1 - ease(0.13, 0.215, s)), nock = ease(0.945, 0.96, a) * (1 - ease(0.975, 0.985, a));
+  return { w: lerp(0.0135 - 0.0022 * shelf + 0.002 * ease(0.2, 0.05, a), lerp(0.0185, 0.0066, t ** 1.5), l) * (1 - 0.25 * nock) * (1 - 0.5 * ease(0.985, 1, a)), h: lerp(0.0205 - 0.004 * shelf, lerp(0.0072, 0.0046, t), l) * (1 - 0.3 * nock) * (1 - 0.5 * ease(0.985, 1, a)), x: 0.0185 * shelf + 0.004 * (1 - ease(0.1, 0.4, a)) };
+};
+const gripSize = (s, a) => { const b = bowSize(s, a), e = Math.min(ease(-0.185, -0.17, s), 1 - ease(-0.045, -0.03, s)); return { ...b, w: b.w + 0.0004 + 0.0021 * e, h: b.h + 0.0004 + 0.0021 * e, k: (q, u) => { const f = ((q * 62 + u) % 1 + 1) % 1; return 0.055 * e * (Math.min(1, f * 7) * (1 - f * 0.35) - 0.5); } }; };
+
+/** Coarse wool twill for the sleeve. */
+function cloth() {
+  const c = document.createElement('canvas'), n = document.createElement('canvas'); c.width = c.height = n.width = n.height = 64; const g = c.getContext('2d'), h = n.getContext('2d'), a = g.createImageData(64, 64), b = h.createImageData(64, 64);
+  const f = (x, y) => { const k = ((x + y) & 63) % 16 / 16, j = ((x - y) & 63) % 8 / 8; return Math.sin(k * Math.PI) * (0.65 + 0.35 * Math.sin(j * Math.PI)); };
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) { const i = (y * 64 + x) * 4, v = f(x, y), q = 150 + 105 * v - Math.random() * 38; a.data.set([q, q, q, 255], i); b.data.set([128 + (f(x - 1, y) - f(x + 1, y)) * 120, 128 + (f(x, y + 1) - f(x, y - 1)) * 120, 235, 255], i); } g.putImageData(a, 0, 0); h.putImageData(b, 0, 0);
+  const t = [c, n].map(q => { const r = new T.CanvasTexture(q); r.wrapS = r.wrapT = T.RepeatWrapping; r.repeat.set(7, 7); r.anisotropy = 4; return r; }); t[0].colorSpace = T.SRGBColorSpace; return { map: t[0], normalMap: t[1], roughness: 1, envMapIntensity: 0.7 };
+}
+
+/* ---------- your hand in a glove ---------- */
+const FING = [['thumb', 1, ['metacarpal', 'phalanx-proximal', 'phalanx-distal', 'tip']], ...['index', 'middle', 'ring', 'pinky'].map((n, i) => [n + '-finger', 5 + i * 4, ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip']])];
+class Glove {
+  constructor(gltf) {
+    this.g = new T.Group(); this.skins = []; const sc = gltf.scene; sc.updateMatrixWorld(true); this.bones = {}; this.bind = {};
+    sc.traverse(o => { if (o.isBone) this.bones[o.name.replace(/_/g, '-')] = o; if (o.isSkinnedMesh) this.skins.push(o); });
+    for (const [n, b] of Object.entries(this.bones)) this.bind[n] = { p: b.getWorldPosition(V()), q: b.getWorldQuaternion(new T.Quaternion()) };
+    for (const b of Object.values(this.bones)) { this.g.add(b); }
+    for (const s of this.skins) { s.frustumCulled = false; s.castShadow = s.receiveShadow = true; this.g.add(s); }
+    this.q = Array.from({ length: 21 }, () => V()); this.fresh = true; this.B = this.basis(this.bind.wrist.p, this.bind['middle-finger-phalanx-proximal'].p, this.bind['index-finger-phalanx-proximal'].p, this.bind['pinky-finger-phalanx-proximal'].p); this.pos = {}; this.hookAt = V();
+  }
+  basis(w, m, i, p) { const u = m.clone().sub(w).normalize(), l = i.clone().sub(p); l.addScaledVector(u, -l.dot(u)).normalize(); return new T.Matrix4().makeBasis(l, u, l.clone().cross(u)); }
+  /** w: hand points as the selfie camera sees them, turned round so you see your own hand from behind. */
+  set(w, k) {
+    for (let i = 0; i < 21; i++) { const n = V(-w[i][0], -w[i][1], w[i][2]); this.fresh ? this.q[i].copy(n) : this.q[i].lerp(n, k); } this.fresh = false;
+    const Q = this.q, B = this.bind, palm = new T.Quaternion().setFromRotationMatrix(this.basis(Q[0], Q[9], Q[5], Q[17]).multiply(this.B.clone().transpose())), w0 = B.wrist.p, put = (n, p, q) => { const b = this.bones[n]; b.position.copy(p); b.quaternion.copy(q).multiply(B[n].q); this.pos[n] = p; };
+    const rigid = n => B[n].p.clone().sub(w0).applyQuaternion(palm); put('wrist', V(), palm); for (const f of ['index', 'middle', 'ring', 'pinky']) put(f + '-finger-metacarpal', rigid(f + '-finger-metacarpal'), palm);
+    // Each finger bone turns only as far as it must to point the way yours does. Lengths never stretch.
+    for (const [f, at, names] of FING) {
+      let r = palm.clone(), p = rigid(`${f}-${names[0]}`);
+      for (let j = 0; j < 4; j++) {
+        const n = `${f}-${names[j]}`;
+        if (j < 3) { const d = B[`${f}-${names[j + 1]}`].p.clone().sub(B[n].p), len = d.length(), was = d.divideScalar(len).applyQuaternion(r), now = Q[at + j + 1].clone().sub(Q[at + j]).normalize(); r = new T.Quaternion().setFromUnitVectors(was, now).multiply(r); put(n, p, r); p = p.clone().addScaledVector(now, len); } else put(n, p, r);
+      }
     }
-    this.tip.set(0, this.sign * (at(0.97)[0]), at(0.97)[1] + 0.004);
-    this.g.attributes.position.needsUpdate = true; this.g.computeVertexNormals();
+    // The string lies in the crook of the first two fingers.
+    const h = this.hookAt.set(0, 0, 0); for (const f of ['index', 'middle']) { const a = this.pos[f + '-finger-phalanx-intermediate'], b = this.pos[f + '-finger-phalanx-distal'], c = this.pos[f + '-finger-phalanx-proximal']; const m = a.clone().lerp(b, 0.55); h.add(m.addScaledVector(c.clone().multiplyScalar(0.7).sub(m).normalize(), 0.0125)); } h.multiplyScalar(0.5);
   }
 }
 
-class Glove {
-  constructor() {
-    this.g = new T.Group(); const soft = c => new T.MeshLambertMaterial({ color: c, transparent: true }); this.leather = soft(0xb98350); this.tabs = soft(0x6e4426); this.cuffs = soft(0xc92f36);
-    this.bones = BONES.map((b, i) => { const m = new T.Mesh(new T.CylinderGeometry(1, 1, 1, 14), this.leather); this.g.add(m); return m; });
-    this.balls = Array.from({ length: 21 }, (_, i) => { const m = new T.Mesh(new T.SphereGeometry(1, 16, 12), i % 4 === 0 && i ? this.tabs : this.leather); this.g.add(m); return m; });
-    // The palm is one padded slab, so it looks like a glove and not a bundle of sticks.
-    const I = []; for (let i = 1; i < 5; i++) I.push(0, i, i + 1, 6, 6 + i + 1, 6 + i); for (let i = 0; i < 6; i++) { const j = (i + 1) % 6; I.push(i, 6 + i, j, j, 6 + i, 6 + j); }
-    this.slab = new T.BufferGeometry(); this.slab.setAttribute('position', new T.BufferAttribute(new Float32Array(36), 3)); this.slab.setIndex(I); this.leather.side = T.DoubleSide; const pm = new T.Mesh(this.slab, this.leather); pm.frustumCulled = false; this.g.add(pm);
-    this.cuff = new T.Mesh(new T.CylinderGeometry(0.026, 0.0235, 0.05, 18), this.cuffs); this.g.add(this.cuff);
-    this.q = Array.from({ length: 21 }, () => V(0, 0, 0)); this.fresh = true; this.fade = 0;
-  }
-  /** w: 3D hand points as the camera sees them. Turned round so you see your own hand from behind. */
-  set(w, k) {
-    if (!w) return;
-    for (let i = 0; i < 21; i++) { const n = V(-w[i][0], -w[i][1], w[i][2]); this.fresh ? this.q[i].copy(n) : this.q[i].lerp(n, k); }
-    this.fresh = false; const up = V(0, 1, 0);
-    this.balls.forEach((b, i) => { b.position.copy(this.q[i]); b.scale.setScalar(i === 0 ? 0.021 : i % 4 === 0 ? 0.0088 : i % 4 === 1 ? 0.0128 : 0.0094); });
-    this.bones.forEach((b, i) => {
-      const [p, q] = BONES[i], A = this.q[p], B = this.q[q], d = B.clone().sub(A), l = d.length() || 1e-4;
-      b.position.copy(A).addScaledVector(d, 0.5); b.quaternion.setFromUnitVectors(up, d.divideScalar(l)); const r = i > 15 ? 0.0128 : 0.0091; b.scale.set(r, l, r);
-    });
-    const Q = this.q, nn = Q[5].clone().sub(Q[0]).cross(Q[17].clone().sub(Q[0])).normalize().multiplyScalar(0.0122), P = this.slab.attributes.position;
-    [0, 1, 5, 9, 13, 17].forEach((j, i) => { P.setXYZ(i, Q[j].x + nn.x, Q[j].y + nn.y, Q[j].z + nn.z); P.setXYZ(i + 6, Q[j].x - nn.x, Q[j].y - nn.y, Q[j].z - nn.z); }); P.needsUpdate = true; this.slab.computeVertexNormals();
-    const dn = Q[0].clone().sub(Q[9]).normalize(); this.cuff.position.copy(Q[0]).addScaledVector(dn, 0.024); this.cuff.quaternion.setFromUnitVectors(up, dn.negate());
-  }
-  /** Where the string sits: inside the bent first three fingers. */
-  hook(out) { out.set(0, 0, 0); for (const i of [7, 11, 15, 6, 10, 14]) out.add(this.q[i]); return out.multiplyScalar(1 / 6); }
+/* ---------- pictures wrapped round the archer ---------- */
+const WRAP = { uniforms: () => ({ map: { value: null }, mask: { value: null }, t: { value: 0 }, soft: { value: 0 } }),
+  vertexShader: 'varying vec2 u;varying vec3 d;void main(){u=uv;d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader: `precision highp float;uniform sampler2D map,mask;uniform float t,soft;varying vec2 u;varying vec3 d;
+float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);vec4 h=fract(sin(vec4(dot(i,vec2(127.1,311.7)),dot(i+vec2(1,0),vec2(127.1,311.7)),dot(i+vec2(0,1),vec2(127.1,311.7)),dot(i+vec2(1,1),vec2(127.1,311.7))))*4375.85);return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y);}
+void main(){vec3 k=normalize(d);vec2 a=vec2(atan(k.x,-k.z),asin(k.y))*57.3;if(soft<.5&&abs(a.x)<13.2&&a.y>-17.&&a.y<15.)discard;float m=texture2D(mask,u).r;
+float g=n(a*.22+vec2(t*.55,0.));vec2 w=vec2(sin(t*1.9+a.x*2.3+a.y*1.7)+.6*sin(t*3.1+a.y*4.1),.5*cos(t*2.3+a.x*3.1))*m*(.3+g)*.00042;
+vec3 c=texture2D(map,u+w*SC).rgb;float hz=exp(-pow((a.y-.4)/2.1,2.))*(1.-smoothstep(.0,1.,abs(a.x)/60.));float f=n(vec2(a.x*.16-t*.12,a.y*.75))*.65+n(vec2(a.x*.45-t*.22,a.y*1.6+4.))*.35;c+=vec3(.95,.86,.74)*hz*(f-.42)*.13;
+float e=soft>0.?smoothstep(0.,.09,min(min(u.x,1.-u.x)*1.2,min(u.y,1.-u.y))):1.;gl_FragColor=vec4(c,e);}` };
+function wrap(map, mask, l0, l1, a0, a1, R, soft) {
+  const nx = 40, ny = 40, P = [], U = [], I = []; for (let i = 0; i <= ny; i++) for (let j = 0; j <= nx; j++) { const l = lerp(l0, l1, j / nx) * RAD, a = lerp(a0, a1, i / ny) * RAD; P.push(Math.sin(l) * Math.cos(a) * R, Math.sin(a) * R, -Math.cos(l) * Math.cos(a) * R); U.push(j / nx, i / ny); if (i < ny && j < nx) { const q = i * (nx + 1) + j; I.push(q, q + 1, q + nx + 1, q + 1, q + nx + 2, q + nx + 1); } }
+  const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(U, 2)); g.setIndex(I);
+  const u = WRAP.uniforms(); u.map.value = map; u.mask.value = mask; u.soft.value = soft ? 1 : 0; const sc = (39 * 2 / (l1 - l0)).toFixed(3);
+  const m = new T.Mesh(g, new T.ShaderMaterial({ uniforms: u, vertexShader: WRAP.vertexShader, fragmentShader: WRAP.fragmentShader.replace('*SC', `*vec2(${sc})`), side: T.DoubleSide, depthWrite: false, depthTest: false, ...(soft ? { blending: T.CustomBlending, blendSrc: T.SrcAlphaFactor, blendDst: T.OneMinusSrcAlphaFactor } : {}) })); m.frustumCulled = false; m.position.y = EYE; m.renderOrder = soft ? -9 : -10; return m;
 }
 
 export class Scene {
   constructor(canvas) {
-    const r = this.r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); r.autoClear = false;
+    const r = this.r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); r.autoClear = false; r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 0.82; r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap; r.setClearColor(0x1a2119, 1);
     this.pr = Math.min(window.devicePixelRatio || 1, 1.75); r.setPixelRatio(this.pr);
-    this.world = new T.Scene(); this.cam = new T.PerspectiveCamera(36, 1, 0.1, 400); this.cam.rotation.order = 'YXZ'; this.cam.position.set(0, EYE, 0);
+    this.world = new T.Scene(); this.cam = new T.PerspectiveCamera(44, 1, 0.1, 400); this.cam.rotation.order = 'YXZ'; this.cam.position.set(0, EYE, 0);
     this.near = new T.Scene(); this.eye = new T.PerspectiveCamera(56, 1, 0.02, 5);
-    this.arrows = []; this.draw = 0; this.kick = 0; this.sway = V(0, 0, 0); this.held = 0; this.grip = V(0, 0, 0); this.free = V(0, -0.3, -0.4);
-    this.buildWorld(); this.buildBow(); this.size();
+    this.shut = new T.PerspectiveCamera(33, 1, 0.1, 200); this.shut.rotation.order = 'YXZ'; this.shut.position.set(1.15, 1.95, -14.5); this.shut.rotation.set(-0.1, 0.318, 0);
+    this.arrows = []; this.draw = 0; this.kick = 0; this.sway = V(); this.held = 0; this.free = V(0, -0.3, -0.4); this.fade = 0; this.jolt = 0; this.push = 0; this.ok = false; this.size();
+    this.ready = this.build();
   }
 
-  buildWorld() {
-    const w = this.world, r = rnd(42);
-    w.fog = new T.Fog(0xd9e4ea, 26, 190);
-    // Sky: a cold clear morning, pink low down where the sun is coming up.
-    const sky = new T.Mesh(new T.SphereGeometry(300, 24, 16), new T.ShaderMaterial({ side: T.BackSide, depthWrite: false, fog: false,
-      vertexShader: 'varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: 'varying vec3 d;void main(){vec3 n=normalize(d);float h=max(n.y,0.);vec3 c=mix(vec3(.955,.86,.85),vec3(.80,.885,.93),smoothstep(0.,.10,h));c=mix(c,vec3(.44,.66,.83),smoothstep(.08,.6,h));float s=max(dot(n,normalize(vec3(.34,.13,-1.))),0.);c+=vec3(1.,.78,.55)*(pow(s,220.)*.9+pow(s,14.)*.22);gl_FragColor=vec4(c,1.);}' }));
-    w.add(sky);
-    w.add(new T.HemisphereLight(0xdcebf5, 0x6f8068, 2.1)); const sun = new T.DirectionalLight(0xffe2c4, 2.2); sun.position.set(-3, 6, 7); w.add(sun);
-
-    // Frosted grass, mown into lanes.
-    const gc = document.createElement('canvas'); gc.width = gc.height = 512; const g = gc.getContext('2d');
-    g.fillStyle = '#7f9f78'; g.fillRect(0, 0, 512, 512); g.fillStyle = '#90ad86'; g.fillRect(0, 0, 256, 512);
-    for (let i = 0; i < 9000; i++) { g.fillStyle = ['#dfe9e2', '#6d8e68', '#a9c0a0', '#5f8060'][i & 3]; g.globalAlpha = 0.34; g.fillRect(r() * 512, r() * 512, 1.6, 3 + r() * 7); }
-    const gt = new T.CanvasTexture(gc); gt.colorSpace = T.SRGBColorSpace; gt.wrapS = gt.wrapT = T.RepeatWrapping; gt.repeat.set(60, 90); gt.anisotropy = 8;
-    const ground = new T.Mesh(new T.PlaneGeometry(240, 360), new T.MeshLambertMaterial({ map: gt })); ground.rotation.x = -Math.PI / 2; ground.position.z = -120; w.add(ground);
-
-    // Hills fading into the haze.
-    [[60, 7, 0x8fa99b, 3], [95, 15, 0xa6bcb8, 8], [150, 30, 0xbccdd3, 21]].forEach(([z, h, c, s]) => {
-      const pts = [], n = 60, W = z * 2.4, q = rnd(s * 977); const a = q() * 6, b = q() * 6;
-      for (let i = 0; i <= n; i++) { const x = (i / n - 0.5) * W, y = h * (0.5 + 0.28 * Math.sin(i * 0.23 + a) + 0.16 * Math.sin(i * 0.61 + b)); pts.push(new T.Vector2(x, y)); }
-      const sh = new T.Shape([new T.Vector2(-W / 2, -2), ...pts, new T.Vector2(W / 2, -2)]);
-      const m = new T.Mesh(new T.ShapeGeometry(sh), new T.MeshBasicMaterial({ color: c, fog: false })); m.position.z = -z; w.add(m);
-    });
-
-    // Bare-topped firs either side of the range.
-    const cone = new T.ConeGeometry(1, 1, 7), N = 46, leaf = new T.InstancedMesh(cone, flat(0xffffff), N * 3), M = new T.Matrix4(), C = new T.Color(); let k = 0;
-    for (let i = 0; i < N; i++) {
-      const far = i > 15, side = i & 1 ? 1 : -1, z = far ? -34 - r() * 20 : -7 - (i >> 1) * 3.4 - r(), x = far ? (r() - 0.5) * 60 : side * (5.2 + r() * 3.5), h = 3.6 + r() * 3.4, tone = r();
-      for (let j = 0; j < 3; j++) { const s = h * (0.27 - j * 0.066); M.compose(V(x, h * (0.28 + j * 0.25), z), new T.Quaternion().setFromAxisAngle(V(0, 1, 0), r() * 6), V(s, h * 0.42, s)); leaf.setMatrixAt(k, M); leaf.setColorAt(k++, C.setHSL(0.42 + tone * 0.03, 0.2, 0.3 + j * 0.055 + tone * 0.04)); }
-    }
-    w.add(leaf);
-
-    // Rope and pennants along the shooting line's edges.
-    const pen = new T.BufferGeometry(); pen.setAttribute('position', new T.Float32BufferAttribute([-0.13, 0, 0, 0.13, 0, 0, 0, -0.32, 0], 3)); pen.computeVertexNormals();
-    this.flags = []; const cols = [0xe23a3f, 0xffd12e, 0x2f9bd8, 0xfbfbf8].map(c => new T.MeshLambertMaterial({ color: c, side: T.DoubleSide }));
-    for (const s of [-1, 1]) for (let i = 0; i < 16; i++) { const f = new T.Mesh(pen, cols[i % 4]), u = i / 15; f.position.set(s * 2.7, 1.55 - 0.18 * Math.sin((u * 3 % 1) * Math.PI), -4 - u * 15); f.rotation.y = Math.PI / 2 + s * 0.75; w.add(f); this.flags.push(f); }
-    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) { const p = new T.Mesh(new T.CylinderGeometry(0.028, 0.035, 1.7, 7), flat(0xf3efe6)); p.position.set(s * 2.7, 0.85, -4 - i * 5); w.add(p); }
-
-    // The target: a straw boss on an easel.
-    const t = this.target = new T.Group(), st = strawTexture(); st.repeat.set(6, 1);
-    const boss = new T.Mesh(new T.CylinderGeometry(0.7, 0.7, 0.2, 40), [new T.MeshLambertMaterial({ map: st }), new T.MeshLambertMaterial({ map: st }), flat(0xb08d4a)]); boss.rotation.x = Math.PI / 2; boss.position.z = -0.1; t.add(boss);
-    const face = new T.Mesh(new T.CircleGeometry(FACE, 64), new T.MeshLambertMaterial({ map: faceTexture() })); face.position.z = 0.004; t.add(face);
-    const wood = flat(0x7a5233), leg = (x, z, rx, rz) => { const m = new T.Mesh(new T.BoxGeometry(0.07, 2.35, 0.05), wood); m.position.set(x, -0.3, z); m.rotation.set(rx, 0, rz); t.add(m); };
-    leg(-0.42, -0.24, 0.06, -0.2); leg(0.42, -0.24, 0.06, 0.2); leg(0, -0.6, -0.3, 0); const bar = new T.Mesh(new T.BoxGeometry(1.35, 0.07, 0.07), wood); bar.position.set(0, -0.73, -0.12); t.add(bar);
-    t.position.set(0, TY, -DIST); w.add(t);
-    const sh = document.createElement('canvas'); sh.width = sh.height = 128; const sg = sh.getContext('2d'), gr = sg.createRadialGradient(64, 64, 4, 64, 64, 62); gr.addColorStop(0, 'rgba(28,46,40,.62)'); gr.addColorStop(1, 'rgba(28,46,40,0)'); sg.fillStyle = gr; sg.fillRect(0, 0, 128, 128);
-    const blob = new T.Mesh(new T.PlaneGeometry(2.4, 1.5), new T.MeshBasicMaterial({ map: new T.CanvasTexture(sh), transparent: true, depthWrite: false })); blob.rotation.x = -Math.PI / 2; blob.position.set(0.1, 0.012, -DIST - 0.35); w.add(blob);
+  async build() {
+    const [base, inset, bm, im, close, env, lt, rt, bow, bowN, bowR, lea, leaN, leaR, fea, ban] = await Promise.all([tex('range'), tex('range_near'), tex('range_m'), tex('range_near_m'), tex('close'), get(new HDRLoader(), 'sky.hdr'), get(new GLTFLoader(), 'glove_left.glb'), get(new GLTFLoader(), 'glove_right.glb'), tex('bow', { col: true }), tex('bow_n'), tex('bow_r'), tex('leather', { col: true, rep: 6 }), tex('leather_n', { rep: 6 }), tex('leather_r', { rep: 6 }), tex('feather', { col: true }), tex('banner', { col: true })]);
+    env.mapping = T.EquirectangularReflectionMapping; const pm = new T.PMREMGenerator(this.r), e = pm.fromEquirectangular(env).texture; pm.dispose(); env.dispose(); this.world.environment = this.near.environment = e; this.near.environmentIntensity = 1.05; this.world.environmentIntensity = 1.7;
+    arrowKit = arrowParts(fea); this.buildWorld(base, inset, bm, im, close, ban); this.buildBow(bow, bowN, bowR, lea, leaN, leaR);
+    const leather = Std({ map: lea, normalMap: leaN, roughnessMap: leaR, normalScale: new T.Vector2(0.75, 0.75), vertexColors: true, roughness: 1 }), wool = Std({ vertexColors: true, ...cloth() }), thread = Std({ vertexColors: true, roughness: 0.7 });
+    this.gloves = [lt, rt].map(g => { const q = new Glove(g); q.skins.forEach(s => { s.material = { leather, wool, thread }[s.material.name.replace(/\..*/, '')] || leather; }); this.near.add(q.g); q.g.visible = false; return q; });
+    this.gloves.forEach(g => { g.g.visible = true; }); for (const m of [base, inset, bm, im, close]) this.r.initTexture(m); this.r.compile(this.world, this.cam); this.r.compile(this.near, this.eye); this.gloves.forEach(g => { g.g.visible = false; }); this.ok = true;
   }
 
-  buildBow() {
-    const n = this.near; n.add(new T.HemisphereLight(0xe6f0f7, 0x77836f, 2.2)); const s = new T.DirectionalLight(0xffe6cc, 2.4); s.position.set(-1, 1.6, 1.2); n.add(s);
-    const b = this.bow = new T.Group(); n.add(b);
-    const wood = flat(0x7b4a2b), blue = flat(0x1d3557), gold = flat(0xffd12e), red = flat(0xc92f36);
-    const X = 0.03, box = (w, h, d, y, z, m, x = X) => { const q = new T.Mesh(new T.BoxGeometry(w, h, d), m); q.position.set(x, y, z); b.add(q); return q; };
-    box(0.03, 0.2, 0.026, 0, -0.006, wood); const grip = new T.Mesh(new T.CylinderGeometry(0.0195, 0.021, 0.092, 10), red); grip.position.set(X, -0.052, 0.001); b.add(grip);
-    for (let i = 0; i < 5; i++) { const q = new T.Mesh(new T.TorusGeometry(0.0205, 0.0013, 5, 14), wood); q.rotation.x = Math.PI / 2; q.position.set(X, -0.09 + i * 0.019, 0.001); b.add(q); }
-    box(0.034, 0.006, 0.03, 0.09, -0.005, gold); box(0.034, 0.006, 0.03, -0.1, -0.005, gold);
-    this.up = new Limb(1, blue); this.dn = new Limb(-1, blue); b.add(this.up.mesh, this.dn.mesh);
-    this.cords = [0, 1].map(() => { const m = new T.Mesh(new T.CylinderGeometry(0.0013, 0.0013, 1, 6), new T.MeshBasicMaterial({ color: 0xf6f1e4 })); b.add(m); return m; });
-    this.arrow = makeArrow(1); this.arrow.position.y = 0.012; b.add(this.arrow); this.arrow.visible = false;
-    this.glove = new Glove(); n.add(this.glove.g);
-    b.rotation.z = -0.36; b.position.set(0, -0.075, -0.86);
+  buildWorld(base, inset, bm, im, close, ban) {
+    const w = this.world; this.wraps = [wrap(base, bm, -39, 39, -37, 41, 200, false), wrap(inset, im, -16, 16, -21, 19, 190, true)]; this.wraps.forEach(m => w.add(m));
+    const sun = new T.DirectionalLight(0xffc489, 5.2); sun.position.copy(SUN); w.add(sun);
+    const D = 60, h = 2 * D * Math.tan(17 * RAD); this.plate = new T.Mesh(new T.PlaneGeometry(h * 0.62, h), new T.ShaderMaterial({ uniforms: { map: { value: close } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform sampler2D map;varying vec2 u;void main(){gl_FragColor=vec4(texture2D(map,u).rgb,1.);}', depthWrite: false, depthTest: false }));
+    this.shut.updateMatrixWorld(); this.plate.position.set(0, 0, -D).applyMatrix4(this.shut.matrixWorld); this.plate.quaternion.copy(this.shut.quaternion); this.plate.renderOrder = -10; this.plate.visible = false; w.add(this.plate);
+    // An unseen disc swallows the part of each arrow that is inside the straw.
+    const plug = new T.Mesh(new T.CircleGeometry(0.7, 48), new T.MeshBasicMaterial({ colorWrite: false })); plug.position.set(0, TY, -DIST); plug.renderOrder = -5; w.add(plug);
+    this.shade = new T.MeshBasicMaterial({ color: 0x1b1420, transparent: true, opacity: 0.5, depthWrite: false });
+    // Pennants on the two poles.
+    this.flags = [-1, 1].map(s => { const g = new T.PlaneGeometry(0.55, 1.63, 7, 14), m = new T.Mesh(g, Std({ map: ban, side: T.DoubleSide, alphaTest: 0.5, roughness: 0.9 })); m.position.set(s * 2.325, 2.52, -11.5); m.userData = { rest: Float32Array.from(g.attributes.position.array), s }; w.add(m); return m; });
+    // Falling leaves.
+    const lf = new T.BufferGeometry(); lf.setAttribute('position', new T.Float32BufferAttribute([0, -1, 0, 0.62, 0, 0.18, 0, 1.25, 0, -0.62, 0, 0.18], 3)); lf.setIndex([0, 1, 2, 0, 2, 3]); lf.computeVertexNormals();
+    this.nl = 30; this.leaves = new T.InstancedMesh(lf, Std({ side: T.DoubleSide, roughness: 0.6 }), this.nl); this.leaves.frustumCulled = false; this.lp = []; const C = new T.Color(); for (let i = 0; i < this.nl; i++) { this.lp.push({ x: (Math.random() - 0.5) * 7, y: Math.random() * 5 - 0.5, z: -3 - Math.random() * 11, a: Math.random() * 6, b: Math.random() * 6, v: 0.35 + Math.random() * 0.4, s: 0.014 + Math.random() * 0.014 }); this.leaves.setColorAt(i, C.setHSL(0.07 + Math.random() * 0.07, 0.95, 0.42)); } w.add(this.leaves);
+    // Dust in the light.
+    const dc = document.createElement('canvas'); dc.width = dc.height = 32; const g = dc.getContext('2d'), rg = g.createRadialGradient(16, 16, 0, 16, 16, 16); rg.addColorStop(0, 'rgba(255,255,255,1)'); rg.addColorStop(0.35, 'rgba(255,240,210,.5)'); rg.addColorStop(1, 'rgba(255,230,190,0)'); g.fillStyle = rg; g.fillRect(0, 0, 32, 32);
+    const n = 70, P = new Float32Array(n * 3); for (let i = 0; i < n; i++) { P[i * 3] = (Math.random() - 0.5) * 5; P[i * 3 + 1] = Math.random() * 3; P[i * 3 + 2] = -2 - Math.random() * 9; } const dg = new T.BufferGeometry(); dg.setAttribute('position', new T.BufferAttribute(P, 3));
+    this.dust = new T.Points(dg, new T.PointsMaterial({ map: new T.CanvasTexture(dc), color: 0xffd9a0, size: 0.03, transparent: true, opacity: 0.55, blending: T.AdditiveBlending, depthWrite: false })); this.dust.frustumCulled = false; w.add(this.dust);
+    // Straw thrown out by a hit, turf by a miss.
+    this.nb = 44; this.bits = new T.InstancedMesh(new T.BoxGeometry(0.0022, 0.0022, 1), Std({ color: 0xffffff, roughness: 0.8 }), this.nb); this.bits.frustumCulled = false; this.bits.visible = false; this.bp = Array.from({ length: this.nb }, () => ({ p: V(), v: V(), r: V(), l: 0 })); this.bits.setColorAt(0, C); w.add(this.bits); this.bt = 9;
+  }
+  burst(at, dir, straw) { const C = new T.Color(); this.bits.visible = true; this.bt = 0; this.bp.forEach((b, i) => { b.p.copy(at); b.v.set((Math.random() - 0.5) * 2.6, Math.random() * 2.2 - 0.4, 0.8 + Math.random() * 2.4); if (!straw) b.v.y = 1 + Math.random() * 2.4; b.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); b.l = straw ? 0.018 + Math.random() * 0.055 : 0.01 + Math.random() * 0.03; this.bits.setColorAt(i, straw ? C.setHSL(0.11, 0.6, 0.45 + Math.random() * 0.25) : C.setHSL(0.2 + Math.random() * 0.08, 0.5, 0.16 + Math.random() * 0.12)); }); this.bits.instanceColor.needsUpdate = true; }
+
+  buildBow(bow, bowN, bowR, lea, leaN, leaR) {
+    const n = this.near, s = this.key = new T.DirectionalLight(0xffc78f, 4.6); s.position.copy(SUN).multiplyScalar(1.6).add(V(0.1, 0.5, 0.35)).add(V(0, -0.08, -0.62)); s.target.position.set(0, -0.08, -0.62); s.castShadow = true; s.shadow.mapSize.set(1024, 1024); Object.assign(s.shadow.camera, { left: -0.5, right: 0.5, top: 0.5, bottom: -0.5, near: 0.4, far: 3 }); s.shadow.bias = -0.0006; s.shadow.normalBias = 0.0025; s.shadow.radius = 3; n.add(s, s.target);
+    const rim = new T.DirectionalLight(0xbcd8ff, 1.3); rim.position.set(0.8, 0.7, -0.6); n.add(rim);
+    const b = this.bow = new T.Group(); n.add(b); const morph = (s0, s1, r, c, z) => { const g = loft(s0, s1, r, c, z, 0), h = loft(s0, s1, r, c, z, 1); g.morphAttributes.position = [h.attributes.position]; g.morphAttributes.normal = [h.attributes.normal]; return g; };
+    const mat = Std({ map: bow, normalMap: bowN, roughnessMap: bowR, metalnessMap: bowR, metalness: 1, roughness: 1, normalScale: new T.Vector2(0.55, 0.55) }); this.wood = new T.Mesh(morph(-1, 1, 190, 26, bowSize), mat); this.wood.frustumCulled = false; this.wood.castShadow = this.wood.receiveShadow = true; b.add(this.wood);
+    const gl = [lea, leaN, leaR].map(t => { const q = t.clone(); q.repeat.set(1, 6); return q; }), grip = new T.Mesh(loft(-0.187, -0.028, 90, 30, gripSize, 0), Std({ map: gl[0], normalMap: gl[1], roughnessMap: gl[2], color: 0xa05a3c, roughness: 0.9 })); grip.castShadow = grip.receiveShadow = true; b.add(grip);
+    const cc = document.createElement('canvas'); cc.width = cc.height = 32; const g = cc.getContext('2d'); g.fillStyle = '#efe4c8'; g.fillRect(0, 0, 32, 32); g.strokeStyle = '#8a7a58'; g.lineWidth = 7; for (const o of [-32, 0, 32]) { g.beginPath(); g.moveTo(o - 4, 36); g.lineTo(o + 36, -4); g.stroke(); } const cord = new T.CanvasTexture(cc); cord.colorSpace = T.SRGBColorSpace; cord.wrapS = cord.wrapT = T.RepeatWrapping; cord.repeat.set(1, 70);
+    const cm = Std({ map: cord, roughness: 0.6 }); this.cords = [0, 1].map(() => { const m = new T.Mesh(new T.CylinderGeometry(0.0014, 0.0014, 1, 8), cm); m.castShadow = true; m.frustumCulled = false; b.add(m); return m; });
+    const sv = Std({ color: 0x6d1218, roughness: 0.55 }), brass = Std({ color: 0xd8a64a, metalness: 1, roughness: 0.28 }); this.serve = [0, 1].map(() => { const m = new T.Mesh(new T.CylinderGeometry(0.0021, 0.0021, 0.05, 8), sv); b.add(m); return m; }); this.bead = new T.Mesh(new T.TorusGeometry(0.0024, 0.0012, 6, 12), brass); this.bead.rotation.x = Math.PI / 2; b.add(this.bead);
+    this.arrow = makeArrow(); b.add(this.arrow); this.arrow.visible = false; b.rotation.z = -0.36; b.position.set(0, -0.075, -0.86);
   }
 
-  size() {
-    const w = innerWidth, h = innerHeight; this.r.setSize(w, h, false);
-    this.cam.aspect = this.eye.aspect = w / h; this.wide = w > h; this.eye.updateProjectionMatrix();
-  }
-  cheaper() { if (this.pr > 1) { this.pr = Math.max(1, this.pr * 0.75); this.r.setPixelRatio(this.pr); this.size(); } }
+  size() { const w = innerWidth, h = innerHeight; this.r.setSize(w, h, false); for (const c of [this.cam, this.eye, this.shut]) c.aspect = w / h; this.wide = w / h > 0.6; this.eye.updateProjectionMatrix(); }
+  cheaper() { if (this.pr > 1.25) { this.pr = Math.max(1.2, this.pr * 0.78); this.r.setPixelRatio(this.pr); this.size(); } else if (this.key && this.key.castShadow) this.key.castShadow = false; else if (this.pr > 1) { this.pr = 1; this.r.setPixelRatio(1); this.size(); } }
 
-  /** One picture. s: { yaw, pitch, draw, held, nocked, hand, near(0..1), zoom, dt, t } */
+  /** One picture. s: { yaw, pitch, draw, held, nocked, hand, close, bare, hero, dt, t } */
   frame(s) {
-    const { dt } = s, k = c => 1 - Math.exp(-c * dt);
-    this.draw += (s.draw - this.draw) * k(s.held ? 26 : 60); this.held += ((s.held ? 1 : 0) - this.held) * k(18);
-    this.kick *= Math.exp(-9 * dt); const buzz = this.kick * Math.sin(s.t * 0.09) * 0.02;
-    const d = this.draw, b = this.bow;
-    this.up.bend(d + buzz * 4); this.dn.bend(d + buzz * 4);
-    const rest = 0.165, nock = V(0, 0.012, rest + d * 0.4 + buzz);
-    [this.up, this.dn].forEach((l, i) => { const m = this.cords[i], e = l.tip, v = nock.clone().sub(e), len = v.length(); m.position.copy(e).addScaledVector(v, 0.5); m.quaternion.setFromUnitVectors(V(0, 1, 0), v.divideScalar(len)); m.scale.y = len; });
-    this.arrow.visible = s.nocked; this.arrow.position.set(-0.004, 0.012, nock.z);
-    b.position.set(this.sway.x, -0.075 + this.sway.y - this.kick * 0.012, -0.86 - this.kick * 0.03); b.rotation.z = -0.36 - this.kick * 0.05;
-    b.updateMatrixWorld();
+    if (!this.ok) { this.r.clear(); return; } const { dt } = s, k = c => 1 - Math.exp(-c * dt), T1 = s.t / 1000;
+    this.draw += (s.draw - this.draw) * k(s.held ? 26 : 60); this.held += ((s.held ? 1 : 0) - this.held) * k(18); this.kick *= Math.exp(-9 * dt); this.jolt *= Math.exp(-7 * dt); const buzz = this.kick * Math.sin(s.t * 0.09) * 0.02, d = this.draw, b = this.bow;
+    for (const m of this.wraps) { m.material.uniforms.t.value = T1; m.visible = !s.close; } this.plate.visible = s.close; for (const o of [...this.flags, this.leaves, this.dust]) o.visible = !s.close;
+    if (s.close) { this.push += dt; const c = this.shut; c.fov = (this.wide ? 21 : 33.5) - 2.4 * (1 - Math.exp(-this.push * 1.5)); c.rotation.set(-0.1 + this.jolt * Math.sin(s.t * 0.07) * 0.004, 0.318 + this.jolt * Math.sin(s.t * 0.083) * 0.004, 0); c.updateProjectionMatrix(); } else this.push = 0;
+    this.live(dt, T1); this.stepArrows(dt); for (const o of this.arrows) { const f = s.close ? 1.45 : o.live ? 1.7 : 2; o.a.userData.fat.scale.set(f, f, 1); if (o.dark) o.dark.visible = s.close; }
+    const c = this.cam; c.rotation.set(s.pitch + this.kick * Math.sin(s.t * 0.05) * 0.0035, s.yaw + this.kick * Math.sin(s.t * 0.061) * 0.0035, 0); const fov = lerp(46, 26, ease(0, 1, d)) + (s.hero ? 4 : 0); c.fov = this.wide ? fov * 0.62 : fov; c.updateProjectionMatrix();
+    this.r.clear(); this.r.render(this.world, s.close ? this.shut : c); if (s.close || s.bare) return;
 
-    // Your own hand: loose in the air, or closed on the string.
-    const gl = this.glove, G = gl.g; gl.fade += ((s.hand ? 1 : 0) - gl.fade) * k(10); G.visible = gl.fade > 0.03; gl.leather.opacity = gl.tabs.opacity = gl.cuffs.opacity = gl.fade;
-    if (s.hand) {
-      gl.set(s.hand.w, k(30)); G.scale.setScalar(0.54);
-      const hook = gl.hook(V(0, 0, 0)).multiplyScalar(0.54), n = b.localToWorld(nock.clone()).sub(hook);
-      const hw = 0.2; this.free.lerp(V((0.5 - s.hand.x) * hw * 1.5, -0.1 + (0.5 - s.hand.y) * 0.2, lerp(-0.62, -0.36, s.hand.far)), k(20));
-      G.position.lerpVectors(this.free, n, this.held);
-    } else gl.fresh = gl.fade < 0.05;
+    // The bow.
+    this.wood.morphTargetInfluences[0] = clamp(d + buzz * 4, -0.2, 1.1); const rest = 0.165, tip = [0, 1].map(i => limbAt(0.965, d + buzz * 4)), nock = V(0, 0.012, rest + d * 0.4 + buzz); b.position.set(this.sway.x, -0.075 + this.sway.y - this.kick * 0.012 + Math.sin(T1 * 1.3) * 0.0012, -0.86 - this.kick * 0.03); b.rotation.set(0, s.hero ? 0.34 + Math.sin(T1 * 0.4) * 0.1 : 0.05 * (1 - d), -0.36 - this.kick * 0.05); b.updateMatrixWorld();
+    this.cords.forEach((m, i) => { const e = V(0, (i ? -1 : 1) * tip[i][0], tip[i][1] + 0.005), v = nock.clone().sub(e), len = v.length(), u = v.clone().divideScalar(len), q = new T.Quaternion().setFromUnitVectors(V(0, 1, 0), u); m.position.copy(e).addScaledVector(v, 0.5); m.quaternion.copy(q); m.scale.y = len; const z = this.serve[i]; z.position.copy(nock).addScaledVector(u, -0.025); z.quaternion.copy(q); }); this.bead.position.copy(nock).add(V(0, 0.0065, 0));
+    this.arrow.visible = s.nocked; this.arrow.position.set(-0.001, 0.012, nock.z);
 
-    const c = this.cam; c.rotation.set(s.pitch, s.yaw, 0); const fov = lerp(lerp(34, 25, d), 34, s.zoom), Z = s.zoom;
-    c.position.set(1.15 * Z, lerp(EYE, 1.95, Z), -(DIST - 3.5) * Z);
-    if (Z > 0) { c.rotation.x = lerp(s.pitch, -0.1, Z); c.rotation.y = lerp(s.yaw, 0.318, Z); }
-    c.fov = this.wide ? fov * 0.6 : fov; c.updateProjectionMatrix();
-    this.flags.forEach((f, i) => { f.rotation.x = Math.sin(s.t * 0.002 + i * 0.8) * 0.22; });
-    this.stepArrows(dt);
-    this.r.clear(); this.r.render(this.world, c);
-    if (s.zoom < 0.5 && !s.bare) { this.r.clearDepth(); this.r.render(this.near, this.eye); }
+    // Your hand: loose in the air, or closed on the string.
+    if (s.hand) { this.side = s.hand.left ? 0 : 1; const gl = this.gloves[this.side]; if (this.last !== gl) { if (this.last) { this.last.g.visible = false; } gl.fresh = true; this.last = gl; } gl.set(s.hand.w, k(30)); }
+    this.fade += ((s.hand ? 1 : 0) - this.fade) * k(12); const gl = this.last;
+    if (gl) {
+      const G = gl.g, sc = 0.47; G.visible = this.fade > 0.04; G.scale.setScalar(sc * (0.86 + 0.14 * this.fade)); if (!s.hand && this.fade < 0.05) gl.fresh = true;
+      if (s.hand) { const n = b.localToWorld(nock.clone()).sub(gl.hookAt.clone().multiplyScalar(sc)); this.free.lerp(V((0.5 - s.hand.x) * 0.3, -0.13 + (0.5 - s.hand.y) * 0.2, lerp(-0.62, -0.38, s.hand.far)), k(20)); G.position.lerpVectors(this.free, n, this.held); } else G.position.y -= dt * 0.5;
+    }
+    this.r.clearDepth(); this.r.render(this.near, this.eye);
+  }
+
+  /** Cloth, leaves, dust and flying straw. */
+  live(dt, t) {
+    for (const f of this.flags) { if (!f.visible) break; const p = f.geometry.attributes.position, R = f.userData.rest; for (let i = 0; i < p.count; i++) { const x = R[i * 3], y = R[i * 3 + 1], d = (0.815 - y) / 1.63, q = t * 2.1 + f.userData.s * 1.3; p.setXYZ(i, x + d * d * 0.05 * Math.sin(q * 0.6), y, d * (0.10 * Math.sin(q - d * 4.5 + x * 3) + 0.05 * Math.sin(q * 1.9 - d * 9 + x * 7))); } p.needsUpdate = true; f.geometry.computeVertexNormals(); }
+    const M = this._m || (this._m = new T.Object3D());
+    if (this.leaves.visible) { this.lp.forEach((l, i) => { l.y -= l.v * dt; l.x += (0.32 + 0.35 * Math.sin(t * 0.9 + l.a)) * dt; l.a += dt * (1.3 + l.v * 2); l.b += dt * 1.7; if (l.y < -0.2) { l.y = 4.6 + Math.random(); l.x = (Math.random() - 0.62) * 7; } if (l.x > 4.2) l.x -= 8; M.position.set(l.x, l.y, l.z); M.rotation.set(l.a, l.b, Math.sin(l.a) * 0.8); M.scale.setScalar(l.s); M.updateMatrix(); this.leaves.setMatrixAt(i, M.matrix); }); this.leaves.instanceMatrix.needsUpdate = true; const p = this.dust.geometry.attributes.position; for (let i = 0; i < p.count; i++) { let x = p.getX(i) + dt * (0.05 + 0.04 * Math.sin(t * 0.5 + i)), y = p.getY(i) + dt * 0.03 * Math.sin(t * 0.7 + i * 2.1); if (x > 2.6) x = -2.6; p.setXY(i, x, y); } p.needsUpdate = true; }
+    this.bt += dt; if (this.bits.visible) { const slow = 0.55; this.bp.forEach((b, i) => { b.v.y -= 5.5 * dt * slow; b.v.multiplyScalar(1 - 1.4 * dt); b.p.addScaledVector(b.v, dt * slow); b.r.x += dt * 5; b.r.y += dt * 4; M.position.copy(b.p); M.rotation.set(b.r.x, b.r.y, b.r.z); M.scale.set(1, 1, b.l * clamp(2.6 - this.bt * 1.6, 0.001, 1)); M.updateMatrix(); this.bits.setMatrixAt(i, M.matrix); }); this.bits.instanceMatrix.needsUpdate = true; if (this.bt > 1.7) this.bits.visible = false; }
   }
 
   /** Lets an arrow go along the sight line. A full draw lands on the ring; anything less drops short. */
   shoot(power, yaw, pitch, done) {
     this.kick = power; const v = 20 + 38 * power, flight = DIST / 58, lift = 0.5 * 9.81 * flight * flight / DIST;
-    const a = makeArrow(1.7), p = pitch + lift; a.position.set(0, EYE - 0.0, 0);
-    const vel = V(-Math.sin(yaw) * Math.cos(p), Math.sin(p), -Math.cos(yaw) * Math.cos(p)).multiplyScalar(v);
-    a.position.addScaledVector(vel, 0.9 / v); this.world.add(a); this.arrows.push({ a, vel, done, live: true, wob: power }); return a;
+    const a = makeArrow(), p = pitch + lift; a.position.set(0, EYE, 0); const vel = V(-Math.sin(yaw) * Math.cos(p), Math.sin(p), -Math.cos(yaw) * Math.cos(p)).multiplyScalar(v);
+    a.position.addScaledVector(vel, 0.9 / v); this.world.add(a); this.arrows.push({ a, vel, done, live: true, shake: 0 }); return a;
   }
   stepArrows(dt) {
     for (const o of this.arrows) {
-      if (!o.live) { if (o.shake > 0.01) { o.shake *= Math.exp(-7 * dt); o.a.rotation.x = o.rx + Math.sin(performance.now() * 0.12) * o.shake * 0.05; } continue; }
+      const B = o.a.userData.body; if (!o.live) { if (o.shake > 0.004) { o.shake *= Math.exp(-3.6 * dt); o.age += dt; B.rotation.x = Math.sin(o.age * 95) * o.shake * 0.055; B.rotation.y = Math.sin(o.age * 81 + 1) * o.shake * 0.03; } continue; }
       const left = Math.min(dt, 0.05), n = 4;
       for (let i = 0; i < n && o.live; i++) {
         const h = left / n, p = o.a.position, z0 = p.z, y0 = p.y, x0 = p.x; o.vel.y -= 9.81 * h; p.addScaledVector(o.vel, h);
-        const tip = 0.74; // the arrow's own origin is its nock, and the head leads by this much
-        const dir = o.vel.clone().normalize(), hz = p.z + dir.z * tip, hz0 = z0 + dir.z * tip;
+        const dir = o.vel.clone().normalize(), hz = p.z + dir.z * L, hz0 = z0 + dir.z * L;
         if (hz <= -DIST && hz0 > -DIST) {
-          const u = (hz0 + DIST) / (hz0 - hz), x = lerp(x0, p.x, u) + dir.x * tip, y = lerp(y0, p.y, u) + dir.y * tip, r = Math.hypot(x, y - TY);
-          if (r < 0.7) { const deep = 0.1; p.set(x, y, -DIST).addScaledVector(dir, deep - tip); this.stick(o, dir); o.done({ hit: true, x, y: y - TY, r, score: r <= FACE ? Math.max(1, 10 - Math.floor(r / FACE * 10)) : 0 }); break; }
+          const u = (hz0 + DIST) / (hz0 - hz), x = lerp(x0, p.x, u) + dir.x * L, y = lerp(y0, p.y, u) + dir.y * L, r = Math.hypot(x, y - TY);
+          if (r < 0.7) { p.set(x, y, -DIST).addScaledVector(dir, 0.1 - L); this.stick(o, dir); this.shadow(o, x, y); this.jolt = 1; this.burst(V(x, y, -DIST + 0.02), dir, true); o.done({ hit: true, x, y: y - TY, r, score: r <= FACE ? Math.max(1, 10 - Math.floor(r / FACE * 10)) : 0 }); break; }
         }
-        if (p.y + dir.y * tip < 0.02) { p.y = 0.02 - dir.y * (tip - 0.12); this.stick(o, dir); o.done({ hit: false, z: p.z, score: 0 }); }
-        else if (p.z < -90) { o.live = false; o.a.visible = false; o.done({ hit: false, z: p.z, score: 0 }); }
+        if (p.y + dir.y * L < 0.02) { p.y = 0.02 - dir.y * (L - 0.12); this.stick(o, dir); this.burst(p.clone().addScaledVector(dir, L - 0.1), dir, false); o.done({ hit: false, z: p.z, score: 0 }); } else if (p.z < -46) { o.live = false; o.a.visible = false; o.done({ hit: false, z: p.z, score: 0 }); }
       }
       if (o.live) this.aimAlong(o.a, o.vel);
     }
   }
-  stick(o, dir) { o.live = false; o.shake = 1; this.aimAlong(o.a, dir); o.rx = o.a.rotation.x; }
+  /** The low sun throws each arrow's shadow a long way across the paper. */
+  shadow(o, x, y) {
+    const dx = -SUN.x / SUN.z, dy = -SUN.y / SUN.z, n = Math.hypot(dx, dy), ux = dx / n, uy = dy / n, py = y - TY, b = x * ux + py * uy, q = b * b - (x * x + py * py - 0.605 * 0.605), len = Math.min(0.64 * n, q > 0 ? -b + Math.sqrt(q) : 0); if (len < 0.02) return;
+    const m = new T.Mesh(new T.PlaneGeometry(len, 0.0085), this.shade); m.position.set(x + ux * len / 2, y + uy * len / 2, -DIST + 0.012); m.rotation.z = Math.atan2(uy, ux); this.world.add(m); o.dark = m;
+  }
+  stick(o, dir) { o.live = false; o.shake = 1; o.age = 0; this.aimAlong(o.a, dir); }
   aimAlong(a, v) { a.rotation.order = 'YXZ'; const n = v.clone().normalize(); a.rotation.set(Math.asin(n.y), Math.atan2(-n.x, -n.z), 0); }
-  collect() { for (const o of this.arrows) this.world.remove(o.a); this.arrows = []; }
+  collect() { for (const o of this.arrows) { this.world.remove(o.a); if (o.dark) { this.world.remove(o.dark); o.dark.geometry.dispose(); } } this.arrows = []; }
 }

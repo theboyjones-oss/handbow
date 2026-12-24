@@ -32,6 +32,7 @@ onmessage = async ({ data: m }) => {
         out.hand = {
           p: r.landmarks[0].map(q => [q.x, q.y]),
           w: r.worldLandmarks[0].map(q => [q.x, q.y, q.z]),
+          side: ((r.handedness || r.handednesses || [])[0] || [])[0]?.categoryName || '',
         };
       }
     }

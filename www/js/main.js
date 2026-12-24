@@ -8,7 +8,7 @@ const store = {
   get(k, d) { try { const v = N ? N.load(k) : localStorage.getItem('hb_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { const s = JSON.stringify(v); N ? N.save(k, s) : localStorage.setItem('hb_' + k, s); } catch { /* private mode */ } },
 };
-const G = { mode: 'home', touch: false, scores: [], best: store.get('best', 0), cal: store.get('cal', null), opt: { track: 'auto', feel: 'normal', sound: true, ...store.get('opt', {}) }, yaw: 0, pitch: 0, zero: null, aims: [], shown: 0, zoom: 0, zoomTo: 0, flying: false, hand: null, sees: 0, tip: 0, drawn: 0 };
+const G = { mode: 'home', touch: false, scores: [], best: store.get('best', 0), cal: store.get('cal', null), opt: { track: 'auto', feel: 'normal', sound: true, ...store.get('opt', {}) }, yaw: 0, pitch: 0, zero: null, aims: [], shown: 0, close: false, flying: false, hand: null, sees: 0, tip: 0, drawn: 0 };
 sound.on = G.opt.sound;
 const buzz = k => { if (N) N.haptic(k); else if (navigator.vibrate) navigator.vibrate(k === 2 ? 35 : 12); };
 const PITCH0 = Math.atan2(TY - EYE, DIST), GAIN = 0.62, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -30,7 +30,7 @@ function centre() { const d = direction(); G.zero = d; G.yaw = 0; G.pitch = PITC
 function aim(dt, now) {
   const d = direction(); let y = drag.x, p = drag.y;
   if (d) { if (!G.zero) G.zero = d; y = wrap(d.yaw - G.zero.yaw) * GAIN; p = (d.pitch - G.zero.pitch) * GAIN; }
-  y = clamp(y, -0.5, 0.5); p = clamp(p, -0.3, 0.4) + PITCH0; const k = 1 - Math.exp(-dt * 22);
+  y = clamp(y, -0.5, 0.5); p = clamp(p, -0.2, 0.3) + PITCH0; const k = 1 - Math.exp(-dt * 22);
   G.yaw += (y - G.yaw) * k; G.pitch += (p - G.pitch) * k;
   G.aims.push({ t: now, y: G.yaw, p: G.pitch }); while (now - G.aims[0].t > 1200) G.aims.shift();
 }
@@ -52,13 +52,13 @@ function loose(power, yaw, pitch) {
   scene.shoot(power, yaw, pitch, r => {
     if (n !== G.scores.length) return; G.scores.push(r.score); G.last = { ...r, power }; card();
     r.hit ? sfx.hit() : sfx.miss(); if (r.score) { buzz(1); setTimeout(() => sfx.score(r.score), 160); }
-    if (r.hit) G.zoomTo = 1;
+    if (r.hit) setTimeout(() => { if (n === G.scores.length - 1 && G.flying) G.close = true; }, 90);
     call(r.score || 'Miss', r.score === 10 ? 'Dead centre' : r.score ? '' : r.hit ? 'Just off the edge' : power < 0.8 ? 'Too low. Pull right back.' : 'Wide of the target');
-    setTimeout(() => { G.zoomTo = 0; }, 1500);
-    setTimeout(() => { G.flying = false; string.busy = false; if (G.scores.length >= ARROWS) finish(); }, 1900);
+    setTimeout(() => { G.close = false; }, 1850);
+    setTimeout(() => { G.flying = false; string.busy = false; if (G.scores.length >= ARROWS) finish(); }, 2000);
   });
 }
-function call(big, small) { const c = $('#call'); c.classList.remove('go'); c.textContent = big; c.style.fontSize = typeof big === 'number' ? '' : '92px'; if (small) { const s = document.createElement('small'); s.textContent = small; c.append(s); } void c.offsetWidth; c.classList.add('go'); }
+function call(big, small) { const c = $('#call'); c.classList.remove('go'); c.classList.toggle('top', big >= 9); c.textContent = big; c.style.fontSize = typeof big === 'number' ? '' : '92px'; if (small) { const s = document.createElement('small'); s.textContent = small; c.append(s); } void c.offsetWidth; c.classList.add('go'); }
 function card() { const o = $('#card'); o.innerHTML = ''; for (let i = 0; i < ARROWS; i++) { const l = document.createElement('li'); if (i < G.scores.length) { l.className = 'c' + G.scores[i]; l.textContent = G.scores[i] || '–'; } else if (i === G.scores.length) l.className = 'now'; o.append(l); } }
 function say(t, ms = 1800) { $('#hint').textContent = t; G.tip = performance.now() + ms; }
 function guide(now) {
@@ -84,7 +84,7 @@ function drawPip(f) {
   px.restore();
 }
 function onFrame(f) {
-  const cam = $('#cam'); G.hand = f.hand ? { w: f.hand.w, x: f.m.x, y: f.m.y, far: clamp((f.m.z - string.cal.near) / string.cal.travel, 0, 1) } : null; if (f.hand) G.sees = f.t;
+  const cam = $('#cam'); if (f.hand) G.lefty = clamp((G.lefty ?? 0) + (f.hand.side === 'Left' ? 1 : -1), -6, 6); G.hand = f.hand ? { w: f.hand.w, left: G.lefty > 0, x: f.m.x, y: f.m.y, far: clamp((f.m.z - string.cal.near) / string.cal.travel, 0, 1) } : null; if (f.hand) G.sees = f.t;
   if (G.mode === 'setup' && setUp) { setUp.feed(f.m, f.t); showStep(); }
   else if (G.mode === 'play' && !G.touch) { string.feed(f.m, f.t); if (string.state === 'held') G.drawn = string.power; else if (!G.flying) G.drawn = 0; }
   cam.classList.toggle('seen', !!f.hand); cam.classList.toggle('held', G.mode === 'play' && string.state === 'held'); drawPip(f);
@@ -141,7 +141,7 @@ function drawStep() {
 function showStep() { if (G.mode !== 'setup' || !$('#fill')) return; $('#fill').style.transform = `scaleX(${setUp.fill})`; const w = setUp.why ? (setUp.why === 'nohand' && tracker.dark ? 'It’s too dark to see your hand.' : WHY[setUp.why]) : ''; if ($('#why').textContent !== w) $('#why').textContent = w; }
 
 function play(holding) {
-  scene.collect(); G.scores = []; G.flying = false; G.zoom = G.zoomTo = 0; G.drawn = 0; G.tip = 0; string.cal = G.cal || string.cal; string.feel = G.opt.feel; string.busy = false; string.drop(); string.state = 'away'; centre(); card();
+  scene.collect(); G.scores = []; G.flying = false; G.close = false; G.drawn = 0; G.tip = 0; string.cal = G.cal || string.cal; string.feel = G.opt.feel; string.busy = false; string.drop(); string.state = 'away'; centre(); card();
   page('play', ''); if (holding) string.hold(performance.now()); else if (!G.touch) say('Point the phone at the target', 1800);
 }
 function finish() {
@@ -173,16 +173,16 @@ view.addEventListener('pointerup', lift); view.addEventListener('pointercancel',
 let last = 0, slowN = 0, step25 = 0;
 function tick(now) {
   requestAnimationFrame(tick); const raw = now - last, dt = clamp(raw / 1000, 0.001, 0.1); last = now; if (document.hidden || G.asleep) return;
-  aim(dt, now); scene.sway.set(G.mode === 'home' ? 0.05 : 0, G.mode === 'home' ? -0.13 : 0, 0); if (G.mode === 'home') { G.yaw = Math.sin(now * 0.0003) * 0.03; G.pitch = PITCH0 + 0.012; }
-  G.shown += (G.drawn - G.shown) * (1 - Math.exp(-dt * (G.drawn < G.shown ? 40 : 22))); G.zoom += (G.zoomTo - G.zoom) * (1 - Math.exp(-dt * 9)); if (G.zoom < 0.002) G.zoom = 0;
+  aim(dt, now); scene.sway.set(G.mode === 'home' ? 0.045 : 0, 0, 0); if (G.mode === 'home') { G.yaw = Math.sin(now * 0.00025) * 0.035; G.pitch = PITCH0 + 0.02; }
+  G.shown += (G.drawn - G.shown) * (1 - Math.exp(-dt * (G.drawn < G.shown ? 40 : 22)));
   const live = G.mode === 'play', held = live && (G.touch ? !!drag.on : string.state === 'held');
   if (held) sfx.draw(G.shown); const q = held ? Math.floor(G.shown * 4 + 0.08) : 0; if (q > step25) buzz(q === 4 ? 1 : 0); step25 = q;
-  scene.frame({ yaw: G.yaw, pitch: G.pitch, draw: held ? G.shown : 0, held, nocked: (live && !G.flying && G.scores.length < ARROWS) || G.mode === 'home', hand: live && !G.touch ? G.hand : null, zoom: G.zoom, bare: !live && G.mode !== 'home' && G.mode !== 'load', dt, t: now });
+  scene.frame({ yaw: G.yaw, pitch: G.pitch, draw: held ? G.shown : 0, held, nocked: (live && !G.flying && G.scores.length < ARROWS) || G.mode === 'home', hand: live && !G.touch ? G.hand : null, close: G.close && live, hero: G.mode === 'home', bare: !live && G.mode !== 'home' && G.mode !== 'load', dt, t: now });
   if (live) {
     $('#bar b').style.transform = `scaleY(${G.shown})`; $('#bar').classList.toggle('full', G.shown > 0.93);
-    const s = $('#sight'), o = G.flying ? 0 : held ? 0.35 + 0.65 * G.shown : 0.35; s.style.opacity = o; s.firstElementChild.style.transform = `scale(${1.7 - G.shown * 0.95})`; guide(now);
+    const s = $('#sight'), o = G.flying ? 0 : held ? 0.35 + 0.65 * G.shown : 0.35; s.style.opacity = G.close ? 0 : o; s.firstElementChild.style.transform = `scale(${1.7 - G.shown * 0.95})`; guide(now);
   }
-  if (raw < 200) { slowN = raw > 27 ? slowN + 1 : Math.max(0, slowN - 0.5); if (slowN > 70) { slowN = 0; scene.cheaper(); } }
+  body.classList.toggle('closeup', G.close && live); if (raw < 200 && live && !G.close) { slowN = raw > 27 ? slowN + 1 : Math.max(0, slowN - 0.5); if (slowN > 70) { slowN = 0; scene.cheaper(); } }
 }
 addEventListener('resize', () => scene && scene.size());
 
@@ -191,9 +191,12 @@ window.HB = {
   insets(t, b) { document.documentElement.style.setProperty('--top', t + 'px'); document.documentElement.style.setProperty('--bot', b + 'px'); },
   onPause() { G.asleep = true; sleep(); G.woke = !!(tracker && tracker.stream) || G.mode === 'load'; if (tracker) tracker.stop(); string.drop(); drag.on = false; G.drawn = 0; },
   onResume() { if (!G.asleep) return; G.asleep = false; if (!G.touch && G.woke && (G.mode === 'play' || G.mode === 'setup')) { tracker.start().catch(e => trouble('camera', e)); } },
-  back() { if (G.mode === 'home') return false; if (G.mode === 'play') { options(resume); return true; } if (G.mode === 'page' && $('#ok')) { $('#ok').click(); return true; } home(); return true; },
+  back() { if (G.mode === 'home' || G.mode === 'boot') return false; if (G.mode === 'play') { options(resume); return true; } if (G.mode === 'page' && $('#ok')) { $('#ok').click(); return true; } home(); return true; },
 };
 if (!scene) page('page', '<h2>This phone can’t draw the range</h2><p>Updating “Android System WebView” in the Play Store usually fixes this.</p>');
-else { home(); requestAnimationFrame(tick); }
+else {
+  page('boot', '<h1>Handbow</h1><div class="meter"><b id="ld"></b></div>'); const b = $('#ld'); b.style.transition = 'transform 2.5s cubic-bezier(.1,.7,.3,1)'; requestAnimationFrame(() => { b.style.transform = 'scaleX(.9)'; });
+  scene.ready.then(() => { last = performance.now(); requestAnimationFrame(tick); home(); }, e => { console.warn(e); page('page', '<h2>The range didn’t load</h2><p>Close Handbow and open it again. If that doesn’t help, install the latest version again.</p>'); $('#sheet').insertAdjacentHTML('beforeend', `<p>Details: ${String(e.message || e).slice(0, 120)}</p>`); });
+}
 document.addEventListener('visibilitychange', () => { if (!N) document.hidden ? HB.onPause() : HB.onResume(); });
 if (N) N.ready();

@@ -1,6 +1,6 @@
 # Handbow
 
-An archery game for Android where the phone is the bow. Hold it at arm's length, grab the string in front of the selfie camera, pull your hand back, and open your fingers to shoot. First test version.
+An archery game for Android where the phone is the bow. Hold it at arm's length, grab the string in front of the selfie camera, pull your hand back, and open your fingers to shoot. Set in an autumn mountain clearing at golden hour.
 
 **Download the latest version:** https://github.com/theboyjones-oss/handbow/releases/latest/download/Handbow.apk
 
@@ -10,7 +10,9 @@ The camera picture is only ever looked at on the phone. The app refuses every ou
 
 - `www/js/hand.js`: turns 21 hand points into grab, pull and release, and the three-step set-up. No screen code
 - `www/js/tracker.js`, `www/js/worker.js`: the selfie camera and Google's hand tracker, running off the main thread
-- `www/js/scene.js`: the range, bow, arrow flight and the player's hand as a glove
+- `www/js/scene.js`: the range, bow, arrow flight, and the player's hand as a leather glove
+- `www/art`: the pictures and materials it uses
+- `art/range.py`: builds the range in Blender and renders it (needs `pip install bpy`). `art/textures.py`: wood, leather, feather, cloth. `art/glove.py`: the glove. `art/finish.py`: final grade
 - `www/js/main.js`: aiming, scoring, screens and options
 - `www/js/sound.js`: all sounds, made on the spot
 - `www/vision`: Google's hand tracker (MediaPipe) and its two hand models
