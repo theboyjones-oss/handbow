@@ -1,0 +1,31 @@
+// Every sound is made on the spot, so there are no audio files to load.
+let ac, out, noise, creak = 0; export const sound = { on: true };
+export function wake() {
+  if (!ac) {
+    const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+    ac = new A(); out = ac.createDynamicsCompressor(); out.connect(ac.destination);
+    noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  if (ac.state === 'suspended') ac.resume();
+}
+export function sleep() { if (ac && ac.state === 'running') ac.suspend(); }
+function hiss(f, q, vol, len, type = 'bandpass', to) {
+  const s = ac.createBufferSource(), b = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime;
+  s.buffer = noise; s.loop = true; b.type = type; b.frequency.setValueAtTime(f, t); if (to) b.frequency.exponentialRampToValueAtTime(to, t + len); b.Q.value = q;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len); s.connect(b).connect(g).connect(out); s.start(t, Math.random() * 0.8); s.stop(t + len);
+}
+function tone(f, to, vol, len, type = 'sine') {
+  const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + len);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(g).connect(out); o.start(t); o.stop(t + len);
+}
+const ok = () => sound.on && ac && ac.state === 'running';
+export const sfx = {
+  grab() { if (ok()) { hiss(1900, 3, 0.12, 0.05); tone(210, 150, 0.08, 0.07, 'triangle'); } },
+  /** Wood and string under strain: little cracks as the draw grows. */
+  draw(p) { if (!ok()) return; if (Math.abs(p - creak) > 0.045) { if (p > creak) { hiss(500 + 700 * p + Math.random() * 250, 14, 0.12 + 0.3 * p, 0.045); tone(95 + 50 * p, 80, 0.05 * p + 0.01, 0.06, 'sawtooth'); } creak = p; } },
+  loose(p) { creak = 0; if (ok()) { tone(170 + 90 * p, 62, 0.5, 0.22, 'triangle'); tone(520, 180, 0.12, 0.12, 'square'); hiss(2600, 1.2, 0.5 * p + 0.1, 0.32, 'bandpass', 500); } },
+  hit() { if (ok()) { tone(150, 48, 0.8, 0.16); hiss(700, 0.8, 0.7, 0.09, 'lowpass'); } },
+  miss() { if (ok()) { tone(85, 40, 0.35, 0.18); hiss(350, 0.7, 0.35, 0.16, 'lowpass'); } },
+  score(n) { if (ok()) [0, 4, 7].slice(0, n > 8 ? 3 : n > 5 ? 2 : 1).forEach((s, i) => setTimeout(() => ok() && tone(523 * 2 ** (s / 12), 523 * 2 ** (s / 12), 0.13, 0.4, 'triangle'), 90 * i)); },
+  tick() { if (ok()) tone(880, 880, 0.08, 0.08, 'triangle'); },
+};

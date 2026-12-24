@@ -1,0 +1,6 @@
+node_modules
+*.jks
+keystore.properties
+private/
+__pycache__/
+app/src/main/assets/www/

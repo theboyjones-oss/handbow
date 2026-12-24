@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data: 'unsafe-inline' 'wasm-unsafe-eval' 'unsafe-eval'; connect-src 'self' blob: data:">
+<title>Handbow</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="home">
+<canvas id="view"></canvas>
+<div id="sight" aria-hidden="true"><i></i></div>
+<div id="call" aria-live="polite"></div>
+
+<div id="hud">
+  <ol id="card" aria-label="Arrows"></ol>
+  <div id="bar" aria-hidden="true"><b></b><s></s><span>Full draw</span></div>
+</div>
+
+<div id="cam"><video hidden></video><canvas id="pip" width="180" height="240"></canvas><em></em></div>
+<p id="hint" role="status"></p>
+<div id="keys"><button id="centre">Centre aim</button><button id="menu">Menu</button></div>
+
+<main id="sheet"></main>
+<script src="game.js"></script>
+</body>
+</html>
