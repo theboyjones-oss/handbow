@@ -1,6 +1,6 @@
 # Handbow
 
-An archery game for Android where the phone is the bow. Hold it at arm's length, grab the string in front of the selfie camera, pull your hand back, and open your fingers to shoot. Set in an autumn mountain clearing at golden hour.
+An archery game for Android where the phone is the bow. Hold it at arm's length, grab the string in front of the selfie camera, pull your hand back, and open your fingers to shoot. Three distances: 10, 25 and 50 metres. Set in an autumn mountain clearing at golden hour.
 
 **Download the latest version:** https://github.com/theboyjones-oss/handbow/releases/latest/download/Handbow.apk
 
@@ -17,7 +17,7 @@ The camera picture is only ever looked at on the phone. The app refuses every ou
 - `www/js/sound.js`: all sounds, made on the spot
 - `www/vision`: Google's hand tracker (MediaPipe) and its two hand models
 - `app/`: the Android app
-- `tests/string.mjs`: thousands of made-up shots. `tests/hand.py`: a full game played from a filmed hand, made by `tests/film.py`
+- `tests/string.mjs`: thousands of made-up shots. `tests/dist.py`: a round at every distance. `tests/hand.py`: a full game played from a filmed hand, made by `tests/film.py`
 
 `build.sh 2 0.2` bundles `www` and makes a signed `Handbow.apk` with version code 2, version 0.2. Pushing a new `Handbow.apk` to `main` publishes it as a release. It needs npm packages `three@0.188 esbuild @mediapipe/tasks-vision@1.5.0` in `node_modules`.
 

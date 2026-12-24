@@ -1,7 +1,7 @@
 import sys,time,math; sys.path.insert(0,'tests')
 from srv import *
 from PIL import Image
-MOCK="""window.ST={};window.Q='';window.LOGN=[];window.Native={ready(){LOGN.push('ready')},aim(){return Q},load:k=>ST[k]||null,save(k,v){ST[k]=v},keepOn(){},haptic(){},version(){return '0.1'},settings(){LOGN.push('settings')}};"""
+MOCK="""window.ST={dist:'25'};window.Q='';window.LOGN=[];window.Native={ready(){LOGN.push('ready')},aim(){return Q},load:k=>ST[k]||null,save(k,v){ST[k]=v},keepOn(){},haptic(){},version(){return '0.1'},settings(){LOGN.push('settings')}};"""
 def q(yaw,pitch):
     # phone upright, back of it facing north, then turned left by yaw and tipped up by pitch
     a=math.radians(90+pitch)/2; X=(math.cos(a),math.sin(a),0,0); b=math.radians(yaw)/2; Z=(math.cos(b),0,0,math.sin(b))
@@ -22,7 +22,7 @@ with sync_playwright() as p:
     r=fire(0,1); ok('phone tipped up lands high',r['y']>.1,r)
     r=fire(0,0,.75); ok('three-quarter draw drops low',(not r['hit']) or r['y']<-.1,r)
     E("HB.G.scores.length"); r=fire(0,0,.4); ok('weak shot misses short',not r['hit'],r); time.sleep(.5); ok('six arrows end the round',E("HB.G.mode")=='end'); shot(pg,1)
-    pg.click('#op'); time.sleep(.3); shot(pg,2); pg.click('[data-k=feel][data-v=firm]'); ok('options save','firm' in E("ST.opt")); pg.click('#ok'); ok('done returns to the score',E("HB.G.mode")=='end'); ok('best saved',int(E("ST.best"))>=20,E("ST.best"))
+    pg.click('#op'); time.sleep(.3); shot(pg,2); pg.click('[data-k=feel][data-v=firm]'); ok('options save','firm' in E("ST.opt")); pg.click('#ok'); ok('done returns to the score',E("HB.G.mode")=='end'); ok('best saved','25' in E("ST.bests"),E("ST.bests"))
     pg.click('#re'); time.sleep(.3); ok('back opens the menu',E("HB.back()") and E("HB.G.mode")=='page'); E("HB.back()"); ok('back returns to the game',E("HB.G.mode")=='play'); pg.click('#menu'); pg.click('#hm'); ok('home',E("HB.G.mode")=='home'); ok('back on home leaves',E("HB.back()")==False); print(pg.errs,pg.out); b.close()
     # Camera blocked
     b,pg=chrome(p,w=360,h=640,s=1); E=pg.evaluate; pg.add_init_script(MOCK+"navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('no','NotAllowedError')}"); pg.goto(U); pg.wait_for_function("window.HB&&HB.G.mode=='home'",timeout=90000); E("HB.insets(24,16)"); time.sleep(.3); shot(pg,3); pg.click('#go'); pg.wait_for_function("HB.G.mode=='page'",timeout=30000); ok('blocked camera explained','blocked' in pg.inner_text('#sheet h2')); shot(pg,4); pg.click('#set'); ok('opens settings',E("LOGN").count('settings')==1); b.close()

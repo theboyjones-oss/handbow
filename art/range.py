@@ -1,11 +1,12 @@
 # Builds the archery range in Blender and renders the pictures the game uses.
-# python range.py <what> <width> <samples>   what: base inset close env test
+# python range.py <what> <width> <samples> [file] [metres]   what: base inset patch close env test
+# base and inset have no target in them. A patch is the target alone at 10, 25 or 50 m, laid over the inset.
 import bpy, sys, math, numpy as np
 from mathutils import Vector
 WHAT, WIDTH, SPP = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-OUT = sys.argv[4] if len(sys.argv) > 4 else f'/tmp/r/{WHAT}.' + ('hdr' if WHAT == 'env' else 'png')
+OUT = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] != '-' else f'/tmp/r/{WHAT}.' + ('hdr' if WHAT == 'env' else 'png')
 rng = np.random.default_rng(11); R = rng.random
-DIST, TY, EYE = 18.0, 1.35, 1.6
+DIST, TY, EYE = float(sys.argv[5]) if len(sys.argv) > 5 else 0., 1.35, 1.6
 SUN_AZ, SUN_EL = math.radians(112), math.radians(17)          # to the left and a little behind the archer
 bpy.ops.wm.read_factory_settings(use_empty=True); S = bpy.context.scene
 
@@ -35,7 +36,7 @@ def fogged(t, shader):
         return n.outputs[0]
     d = N.new('ShaderNodeCameraData').outputs['View Distance']; geo = N.new('ShaderNodeNewGeometry'); sp = N.new('ShaderNodeSeparateXYZ'); L.new(geo.outputs['Position'], sp.inputs[0])
     far = M('MULTIPLY', M('SUBTRACT', 1, M('EXPONENT', M('MULTIPLY', d, -1 / 1300))), .58)
-    low = M('MULTIPLY', M('EXPONENT', M('MULTIPLY', M('MAXIMUM', sp.outputs['Z'], 0), -1 / 3.2)), M('SUBTRACT', 1, M('EXPONENT', M('MULTIPLY', M('MAXIMUM', M('SUBTRACT', d, 21), 0), -1 / 38))))
+    low = M('MULTIPLY', M('EXPONENT', M('MULTIPLY', M('MAXIMUM', sp.outputs['Z'], 0), -1 / 3.2)), M('SUBTRACT', 1, M('EXPONENT', M('MULTIPLY', M('MAXIMUM', M('SUBTRACT', d, 41), 0), -1 / 50))))
     f = M('MAXIMUM', far, M('MULTIPLY', low, .62)); lp = N.new('ShaderNodeLightPath'); f = M('MULTIPLY', f, lp.outputs['Is Camera Ray'])
     inc = N.new('ShaderNodeSeparateXYZ'); L.new(geo.outputs['Incoming'], inc.inputs[0]); w = M('ADD', M('MULTIPLY', inc.outputs['X'], .75), .5, True)
     mix = N.new('ShaderNodeMix'); mix.data_type = 'RGBA'; L.new(w, mix.inputs['Factor']); mix.inputs[6].default_value = (.50, .64, .88, 1); mix.inputs[7].default_value = (1.45, 1.10, .74, 1)
@@ -125,7 +126,7 @@ def realise(name, kinds, P, Q, C, mat, col):
 
 # ---------------------------------------------------------------- the lie of the land
 def ground(x, y):
-    side = smooth(3.4, 11, np.abs(x)); far = smooth(26, 60, y)
+    side = smooth(3.4, 11, np.abs(x)); far = np.maximum(smooth(57, 84, y), smooth(26, 60, y) * smooth(3, 10, np.abs(x)))
     h = side * (fbm(x * .11 + 5, y * .11, 4) * 1.5 - .45) + side * .012 * np.maximum(np.abs(x) - 8, 0) ** 1.25 + far * (fbm(x * .05, y * .05 + 9, 4) * 3 - 1.7) + (fbm(x * 1.3, y * 1.3, 3) - .5) * .05
     return h
 def hill(x, y):
@@ -185,10 +186,10 @@ def strew(name, coll, x0, x1, y0, y1, step, keep, scale, jitter=.5):
     X, Y = np.meshgrid(np.arange(x0, x1, step), np.arange(y0, y1, step)); X, Y = X.ravel(), Y.ravel(); X = X + (R(len(X)) - .5) * step * jitter * 2; Y = Y + (R(len(Y)) - .5) * step * jitter * 2; k = R(len(X)) < keep(X, Y); X, Y = X[k], Y[k]; Z = ground(X, Y); n = len(X)
     print(name, n); scatter(name, coll, np.c_[X, Y, Z - .008], np.c_[(R((n, 2)) - .5) * .16, R(n) * 6.283], scale(X, Y) * (.75 + .5 * R(n)))
 edge = lambda x, y: 2.05 + (fbm(y * .5, x * 0 + 2, 3) - .5) * 1.6
-strew('turf', lawn, -4.5, 4.5, .8, 27, .34, lambda x, y: (np.abs(x) < edge(x, y) + .9) * 1., lambda x, y: np.where(np.abs(x) < edge(x, y), 1, 1.35))
-strew('wild', meadow, -30, 30, .8, 46, .42, lambda x, y: smooth(edge(x, y) - .1, edge(x, y) + .7, np.abs(x)) + (y > 20.4) * (np.abs(x) <= edge(x, y)) * .9, lambda x, y: .55 + .55 * smooth(2.2, 5, np.abs(x)) + .25 * (y > 21))
-strew('wild2', meadow, -60, 60, 46, 85, .8, lambda x, y: x * 0 + .8, lambda x, y: x * 0 + 1.5)
-strew('blooms', blooms, -16, 16, 2.5, 34, .7, lambda x, y: smooth(2.3, 3.4, np.abs(x)) * smooth(.46, .62, fbm(x * .35, y * .35, 3)) * .9 + (y > 20.6) * .1, lambda x, y: x * 0 + 1.05)
+strew('turf', lawn, -4.5, 4.5, .8, 55, .34, lambda x, y: (np.abs(x) < edge(x, y) + .9) * 1., lambda x, y: np.where(np.abs(x) < edge(x, y), 1, 1.35))
+strew('wild', meadow, -30, 30, .8, 46, .42, lambda x, y: smooth(edge(x, y) - .1, edge(x, y) + .7, np.abs(x)) + (y > 53.5) * (np.abs(x) <= edge(x, y)) * .9, lambda x, y: .55 + .55 * smooth(2.2, 5, np.abs(x)) + .25 * (y > 54))
+strew('wild2', meadow, -60, 60, 46, 100, .8, lambda x, y: .8 * ((np.abs(x) > edge(x, y) + .3) | (y > 54.5)), lambda x, y: x * 0 + 1.5)
+strew('blooms', blooms, -16, 16, 2.5, 50, .7, lambda x, y: smooth(2.3, 3.4, np.abs(x)) * smooth(.46, .62, fbm(x * .35, y * .35, 3)) * .9 + (y > 54) * .1, lambda x, y: x * 0 + 1.05)
 
 # ---------------------------------------------------------------- trees
 bark = surface('bark', lambda t: ramp(t, noise(t, 6, 8, stretch=(1, 1, .25)), [(.3, (.035, .025, .018)), (.7, (.14, .10, .075))]), .95, lambda t: noise(t, 9, 8, stretch=(1, 1, .2)), .06, .1)
@@ -239,18 +240,18 @@ for v in range(3):
 P, K = [], []
 def plant(x, y, kind, s=1): P.append((x, y, s)); K.append(kind)
 def clear(x, y):          # keep sunlight on the target and the shooting lane
-    if y < 95 and abs(x) < 6.2 + max(0, y - 24) * .10 and y < 33: return False
-    for ty in (18, 13.5, 8.5, 4):
+    if y < 60 and abs(x) < 6.2: return False
+    for ty in (50, 41, 33, 25, 17, 10, 4):
         dx, dy = x, y - ty; sx, sy = -math.sin(SUN_AZ), math.cos(SUN_AZ); al = dx * sx + dy * sy; off = abs(dx * sy - dy * sx)
-        if al > 0 and off < {18: 3.2, 13.5: 1.5, 8.5: 1.9, 4: 1.2}[ty] and al < (75 if ty == 18 else 48): return False
+        if al > 0 and off < {50: 3.2, 41: 1.2, 33: 1.0, 25: 3.0, 17: 1.3, 10: 2.7, 4: 1.2}[ty] and al < (75 if ty in (10, 25, 50) else 45): return False
     return True
 n = 0
 while n < 620:
     y = 3 + 100 * R() ** .8; x = (R() - .5) * 2 * (16 + y * .95)
     if not clear(x, y) or (abs(x) < 7.5 and y < 36) or any((x - a) ** 2 + (y - b) ** 2 < 2.4 + .02 * y for a, b, _ in P): continue
-    if y > 34 and abs(x + 1.5) < 5 and y < 80: continue               # a gap that lets the mountains through
+    if y > 34 and abs(x + 1.0) < 6 and y < 92: continue               # a gap that lets the mountains through
     b = (R() < (.42 if abs(x) < 20 and y < 45 else .16)); plant(x, y, 4 + int(R() * 3) if b else int(R() * 4), (.62 + .5 * R()) * (.8 if y < 30 else 1)); n += 1
-for x, y, k, s in [(-7.6, 22, 5, .95), (8.2, 25, 4, 1.0), (7.1, 13.5, 6, .72), (-10, 30, 1, 1), (10.5, 20, 0, .95), (-6.8, 31.5, 6, .85), (12, 32, 3, 1)]: plant(x, y, k, s)
+for x, y, k, s in [(-7.7, 28.4, 5, .95), (8.2, 25, 4, 1.0), (7.1, 13.5, 6, .72), (-10, 30, 1, 1), (10.5, 20, 0, .95), (-7.0, 36, 6, .9), (7.4, 41, 5, .95), (-7.6, 55, 4, 1.0), (7.9, 57, 6, 1.0), (12, 32, 3, 1)]: plant(x, y, k, s)
 P = np.array(P); K = np.array(K)
 def woods(x, y, s, k, tag, z, sets):
     n = len(x); rot = np.c_[(R((n, 2)) - .5) * .05, R(n) * 6.283]; pos = np.c_[x, y, z - .12]
@@ -269,7 +270,7 @@ def log(a, b, r, col=None, n=12, mat=timber, wob=.012):
     f += [(k, int(i), int((i + 1) % 14), int((i + 1) % 14)) for i in th] and [(k, int((i + 1) % 14), int(i), k) for i in []]
     o = mesh('log', v, np.array(f), mat, sm=True); caps = [(k, (i + 1) % 14, i) for i in range(14)] + [(k + 1, k - 14 + i, k - 14 + (i + 1) % 14) for i in range(14)]; mesh('cap', v, caps, mat).parent = o; o.location = a; o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = (b - a).to_track_quat('Z', 'Y'); return o
 for s in (-1, 1):
-    pts = [(s * (4.7 + .25 * math.sin(i * 1.7)), 4.2 + i * 2.7) for i in range(11)]
+    pts = [(s * (4.7 + .25 * math.sin(i * 1.7)), 4.2 + i * 2.7) for i in range(19)]
     for x, y in pts: log((x, y, float(ground(np.array(x), np.array(y))) - .2), (x + (R() - .5) * .08, y, float(ground(np.array(x), np.array(y))) + 1.12), .062)
     for (x, y), (X, Y) in zip(pts, pts[1:]):
         for h in (.45, .88): log((x, y - .14, float(ground(np.array(x), np.array(y))) + h + (R() - .5) * .08), (X, Y + .14, float(ground(np.array(X), np.array(Y))) + h + (R() - .5) * .08), .043, wob=.018)
@@ -280,7 +281,7 @@ def wisps(name, n, place, l, w, mat):
     for i in range(n): p, nr, al = place(); d = al * 1. + nr * (.15 + .75 * R()) + rng.normal(size=3) * .35; d /= np.linalg.norm(d); s = np.cross(d, nr + .01); s /= np.linalg.norm(s); q = l * (.4 + R()); k = len(V); m = p + d * q * .5 + nr * .004; V += [p - s * w, p + s * w, m + s * w, m - s * w, p + d * q - np.array([0, 0, q * .15])]; F += [(k, k + 1, k + 2, k + 3), (k + 3, k + 2, k + 4, k + 4)]
     F = np.array(F); mesh(name, V, F[::2], mat); mesh(name + 't', V, F[1::2][:, :3], mat)
 strand = leafy('strand', [(0, (.45, .30, .10)), (.5, (.68, .50, .20)), (1, (.85, .70, .38))], .3)
-for (x, y, r, a) in [(-3.55, 21.5, .68, .5), (3.7, 22.6, .74, -.35), (4.55, 20.9, .6, 1.1)]:
+for (x, y, r, a) in [(-3.6, 28.2, .68, .5), (3.7, 29.4, .74, -.35), (4.4, 27.6, .6, 1.1), (-3.1, 54.2, .72, .15), (2.9, 54.6, .7, -.2), (1.45, 55.2, .7, .1)]:
     th = np.linspace(0, 6.283, 72, endpoint=False); ax = np.array([math.cos(a), math.sin(a), 0]); si = np.array([-math.sin(a), math.cos(a), 0]); z0 = float(ground(np.array(x), np.array(y))) + r * .96; prof = [(-.62, .02), (-.62, .5), (-.6, .93), (-.54, 1)] + [(q, 1 + .014 * math.sin(q * 40)) for q in np.linspace(-.5, .5, 30)] + [(.54, 1), (.6, .93), (.62, .5), (.62, .02)]
     V = np.array([np.array([x, y, z0]) + ax * p + r * q * (np.cos(t) * si + np.sin(t) * np.array([0, 0, 1])) for p, q in prof for t in th]); m = 72; F = [(i * m + j, i * m + (j + 1) % m, (i + 1) * m + (j + 1) % m, (i + 1) * m + j) for i in range(len(prof) - 1) for j in range(m)]; mesh('bale', V, F, hay, sm=True)
     def pl():
@@ -289,49 +290,57 @@ for (x, y, r, a) in [(-3.55, 21.5, .68, .5), (3.7, 22.6, .74, -.35), (4.55, 20.9
         e = 1 if R() < .5 else -1; q = math.sqrt(R()) * r; rad = np.cos(t) * si + np.sin(t) * np.array([0, 0, 1]); return np.array([x, y, z0]) + ax * .62 * e + rad * q, ax * e, np.cross(ax, rad)
     wisps('bw', 5200, pl, .09, .0016, strand)
 
-# ---------------------------------------------------------------- the target
-C = np.array([0, DIST, TY]); coil = []
-for lay in range(3):
-    n = 1500; t = np.linspace(0, 1, n); r = .035 + .655 * t; pitch = .058; ang = 2 * math.pi * r / pitch; y = .034 + lay * .055; wob = .0035 * np.sin(ang * 3.7) ; coil.append(tube(np.c_[r * np.cos(ang), np.full(n, y) + wob, r * np.sin(ang)] + C, .0315, 9))
-v, f, u = merge(coil[:1])
-def rope(t):
-    uv = t.nodes.new('ShaderNodeTexCoord').outputs['UV']; return ramp(t, noise(t, 1, 5, uv, .7, (26, 9, 1)), [(.22, (.17, .105, .032)), (.5, (.47, .32, .115)), (.78, (.76, .575, .26))])
-def ropeb(t): uv = t.nodes.new('ShaderNodeTexCoord').outputs['UV']; return noise(t, 1, 6, uv, .75, (30, 14, 1))
-ropem = surface('rope', rope, .85, ropeb, .012, .2)
-for v, f, u in coil: mesh('coil', v, f, ropem, sm=True, uv=u)
-# stitches that bind the coils
-tw = []
-for i in range(230): r = .635 + .03 * R(); a = R() * 6.283; e = np.array([math.cos(a), 0, math.sin(a)]); q = np.array([-e[2], 0, e[0]]); tw.append(tube([C + e * (r - .03) + [0, .004, 0], C + e * r + q * .006 + [0, -.002, 0], C + e * (r + .03) + [0, .004, 0]], .0028, 5))
-v, f, u = merge(tw); mesh('stitch', v, f, surface('jute', (.36, .25, .12), .9))
-def rim():
-    a = R() * 6.283; e = np.array([math.cos(a), 0, math.sin(a)]); q = R()
-    if q < .7: return C + e * (.69 + .02 * R()) + [0, .02 + .14 * R(), 0], e, np.array([-e[2], 0, e[0]]) * (1 if R() < .5 else -1)
-    return C + e * (.615 + .07 * R()) + [0, .004, 0], np.array([0, -1., 0]), np.array([-e[2], 0, e[0]])
-wisps('tw', 5200, rim, .07, .0011, strand)
-# paper face: proper colours, a little weather, corners lifting
-import cv2
-Z = 2048; yy, xx = np.mgrid[0:Z, 0:Z]; rr = np.hypot(xx - Z / 2 + .5, yy - Z / 2 + .5) / (Z / 2) / .985; im = np.zeros((Z, Z, 3), np.float32); cols = [(.93, .91, .86)] * 2 + [(.035, .035, .04)] * 2 + [(.02, .30, .62)] * 2 + [(.72, .035, .035)] * 2 + [(.95, .66, .03)] * 2
-for i, c in enumerate(cols): im[rr <= 1 - i / 10] = c
-for i in range(10): e = 1 - i / 10; im[np.abs(rr - e) < .0019] = (.55, .55, .55) if i in (3,) else (.03, .03, .03)
-im[np.abs(rr - .05) < .0014] = (.05, .04, .02); cr = np.minimum(np.abs(xx - Z / 2), np.abs(yy - Z / 2)); im[(cr < 2) & (rr < .014)] = .05
-n1 = fbm(xx / 190., yy / 190., 6); n2 = fbm(xx / 13., yy / 13., 4); fade = np.clip(.80 + .34 * n1 + .10 * (n2 - .5), 0, 1.06); im = im * fade[..., None] + (1 - np.clip(fade, 0, 1))[..., None] * np.array([.42, .34, .22]) * .35
-for i in range(46):       # old arrow holes
-    a = R() * 6.283; q = abs(rng.normal()) * .33; px, py = int(Z / 2 + math.cos(a) * q * Z / 2), int(Z / 2 + math.sin(a) * q * Z / 2)
-    if q < .95: cv2.circle(im, (px, py), 9, (.60, .53, .42), -1, cv2.LINE_AA); cv2.circle(im, (px, py), 5, (.035, .026, .016), -1, cv2.LINE_AA); [cv2.line(im, (px, py), (int(px + 15 * math.cos(b)), int(py + 15 * math.sin(b))), (.5, .44, .34), 2, cv2.LINE_AA) for b in R(3) * 6.283]
-def srgb(x): x = np.clip(x, 0, 1); return np.where(x < .0031308, x * 12.92, 1.055 * x ** (1 / 2.4) - .055)
-cv2.imwrite('/tmp/r/face.png', (srgb(im)[:, :, ::-1] * 255).astype(np.uint8)); img = bpy.data.images.load('/tmp/r/face.png')
-m = bpy.data.materials.new('paper'); t = nt(m); t.nodes.clear(); tx = t.nodes.new('ShaderNodeTexImage'); tx.image = img; b = t.nodes.new('ShaderNodeBsdfPrincipled'); b.inputs['Roughness'].default_value = .62; b.inputs['Specular IOR Level'].default_value = .28; t.links.new(tx.outputs[0], b.inputs['Base Color']); bu = t.nodes.new('ShaderNodeBump'); bu.inputs['Distance'].default_value = .006; bu.inputs['Strength'].default_value = .5; uvn = t.nodes.new('ShaderNodeTexCoord').outputs['UV']; t.links.new(noise(t, 7, 6, uvn), bu.inputs['Height']); t.links.new(bu.outputs[0], b.inputs['Normal']); fogged(t, b.outputs[0])
-nr, na = 46, 180; V, U = [], []
-for i in range(nr + 1):
-    for j in range(na): q = i / nr; a = j * 6.283185 / na; r = .61 / .985 * q; lift = .010 * smooth(.9, 1, np.array(q)) * max(0, math.sin(a * 5 + 1)) + .0022 * math.sin(q * 34 + 2 * math.sin(a * 3)); V.append((r * math.cos(a), DIST - .004 - lift, TY + r * math.sin(a))); U.append((.5 + .5 * q * math.cos(a), .5 + .5 * q * math.sin(a)))
-F = [(i * na + j, i * na + (j + 1) % na, (i + 1) * na + (j + 1) % na, (i + 1) * na + j) for i in range(nr) for j in range(na)]; mesh('face', V, F, m, sm=True, uv=U)
-iron = surface('iron', (.12, .11, .10), .4)
-for i in range(8): a = i * math.pi / 4 + .2; p = C + np.array([math.cos(a) * .588, -.012, math.sin(a) * .588]); v, f, u = tube([p + [0, .012, 0], p, p + [0, -.0015, 0]], [.006, .0075, .002], 10); mesh('pin', v, f, iron, sm=True)
-gz = 0; log((-.84, DIST + .16, gz - .15), (-.17, DIST + .30, 2.52), .044); log((.84, DIST + .16, gz - .15), (.17, DIST + .30, 2.52), .044); log((.02, DIST + 1.35, gz - .15), (0, DIST + .33, 2.5), .042)
-log((-.86, DIST + .12, .615), (.86, DIST + .12, .60), .046); log((-.62, DIST + .245, 1.42), (.62, DIST + .245, 1.44), .034)
 for s in (-1, 1): log((s * 2.75, 11.5, -.2), (s * 2.75 + .03 * s, 11.5, 3.55), .036); log((s * 2.75 - s * .1, 11.5, 3.36), (s * 2.75 - s * .78, 11.5, 3.36), .017)
 sh = bpy.data.materials.new('sh')
 for s in (-1, 1): o = mesh('cloth', [(s * 2.05, 11.5, 3.33), (s * 2.6, 11.5, 3.33), (s * 2.6, 11.5, 1.7), (s * 2.05, 11.5, 1.7)], [(0, 1, 2, 3)], sh); o.visible_camera = False
+
+# painted distance boards beside the lane
+board = surface('board', lambda t: ramp(t, noise(t, 9, 8, stretch=(.15, 1, 1)), [(.3, (.10, .065, .04)), (.7, (.24, .165, .105))]), .8, lambda t: noise(t, 14, 8, stretch=(.12, 1, 1)), .01); white = surface('white', (.80, .77, .68), .7)
+for d, x, k in ((10, -1.72, 1.0), (25, -2.35, 1.3), (50, -2.55, 1.9)):
+    log((x, d + .05, -.2), (x, d + .05, .98 * k), .03 * k); q = .21 * k; z = .80 * k; y = d - .01 * k; V = [(x + a * q * (1 + .02 * e), y + c * .016 * k, z + e * .125 * k) for c in (0, 1) for a, e in ((-1, -1), (1, -1), (1, 1), (-1, 1))]; mesh('board', V, [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)], board)
+    c = bpy.data.curves.new(f'n{d}', 'FONT'); c.body = str(d); c.size = .27 * k; c.align_x = 'CENTER'; c.align_y = 'CENTER'; c.offset = .004 * k; c.extrude = .001; o = bpy.data.objects.new(f'n{d}', c); S.collection.objects.link(o); o.location = (x, y - .004, z); o.rotation_euler = (math.pi / 2, 0, 0); c.materials.append(white)
+
+# ---------------------------------------------------------------- the target
+if DIST:
+    C = np.array([0, DIST, TY]); coil = []
+    for lay in range(3):
+        n = 1500; t = np.linspace(0, 1, n); r = .035 + .655 * t; pitch = .058; ang = 2 * math.pi * r / pitch; y = .034 + lay * .055; wob = .0035 * np.sin(ang * 3.7) ; coil.append(tube(np.c_[r * np.cos(ang), np.full(n, y) + wob, r * np.sin(ang)] + C, .0315, 9))
+    v, f, u = merge(coil[:1])
+    def rope(t):
+        uv = t.nodes.new('ShaderNodeTexCoord').outputs['UV']; return ramp(t, noise(t, 1, 5, uv, .7, (26, 9, 1)), [(.22, (.17, .105, .032)), (.5, (.47, .32, .115)), (.78, (.76, .575, .26))])
+    def ropeb(t): uv = t.nodes.new('ShaderNodeTexCoord').outputs['UV']; return noise(t, 1, 6, uv, .75, (30, 14, 1))
+    ropem = surface('rope', rope, .85, ropeb, .012, .2)
+    for v, f, u in coil: mesh('coil', v, f, ropem, sm=True, uv=u)
+    # stitches that bind the coils
+    tw = []
+    for i in range(230): r = .635 + .03 * R(); a = R() * 6.283; e = np.array([math.cos(a), 0, math.sin(a)]); q = np.array([-e[2], 0, e[0]]); tw.append(tube([C + e * (r - .03) + [0, .004, 0], C + e * r + q * .006 + [0, -.002, 0], C + e * (r + .03) + [0, .004, 0]], .0028, 5))
+    v, f, u = merge(tw); mesh('stitch', v, f, surface('jute', (.36, .25, .12), .9))
+    def rim():
+        a = R() * 6.283; e = np.array([math.cos(a), 0, math.sin(a)]); q = R()
+        if q < .7: return C + e * (.69 + .02 * R()) + [0, .02 + .14 * R(), 0], e, np.array([-e[2], 0, e[0]]) * (1 if R() < .5 else -1)
+        return C + e * (.615 + .07 * R()) + [0, .004, 0], np.array([0, -1., 0]), np.array([-e[2], 0, e[0]])
+    wisps('tw', 5200, rim, .07, .0011, strand)
+    # paper face: proper colours, a little weather, corners lifting
+    import cv2
+    Z = 2048; yy, xx = np.mgrid[0:Z, 0:Z]; rr = np.hypot(xx - Z / 2 + .5, yy - Z / 2 + .5) / (Z / 2) / .985; im = np.zeros((Z, Z, 3), np.float32); cols = [(.93, .91, .86)] * 2 + [(.035, .035, .04)] * 2 + [(.02, .30, .62)] * 2 + [(.72, .035, .035)] * 2 + [(.95, .66, .03)] * 2
+    for i, c in enumerate(cols): im[rr <= 1 - i / 10] = c
+    for i in range(10): e = 1 - i / 10; im[np.abs(rr - e) < .0019] = (.55, .55, .55) if i in (3,) else (.03, .03, .03)
+    im[np.abs(rr - .05) < .0014] = (.05, .04, .02); cr = np.minimum(np.abs(xx - Z / 2), np.abs(yy - Z / 2)); im[(cr < 2) & (rr < .014)] = .05
+    n1 = fbm(xx / 190., yy / 190., 6); n2 = fbm(xx / 13., yy / 13., 4); fade = np.clip(.80 + .34 * n1 + .10 * (n2 - .5), 0, 1.06); im = im * fade[..., None] + (1 - np.clip(fade, 0, 1))[..., None] * np.array([.42, .34, .22]) * .35
+    for i in range(46):       # old arrow holes
+        a = R() * 6.283; q = abs(rng.normal()) * .33; px, py = int(Z / 2 + math.cos(a) * q * Z / 2), int(Z / 2 + math.sin(a) * q * Z / 2)
+        if q < .95: cv2.circle(im, (px, py), 9, (.60, .53, .42), -1, cv2.LINE_AA); cv2.circle(im, (px, py), 5, (.035, .026, .016), -1, cv2.LINE_AA); [cv2.line(im, (px, py), (int(px + 15 * math.cos(b)), int(py + 15 * math.sin(b))), (.5, .44, .34), 2, cv2.LINE_AA) for b in R(3) * 6.283]
+    def srgb(x): x = np.clip(x, 0, 1); return np.where(x < .0031308, x * 12.92, 1.055 * x ** (1 / 2.4) - .055)
+    cv2.imwrite('/tmp/r/face.png', (srgb(im)[:, :, ::-1] * 255).astype(np.uint8)); img = bpy.data.images.load('/tmp/r/face.png')
+    m = bpy.data.materials.new('paper'); t = nt(m); t.nodes.clear(); tx = t.nodes.new('ShaderNodeTexImage'); tx.image = img; b = t.nodes.new('ShaderNodeBsdfPrincipled'); b.inputs['Roughness'].default_value = .62; b.inputs['Specular IOR Level'].default_value = .28; t.links.new(tx.outputs[0], b.inputs['Base Color']); bu = t.nodes.new('ShaderNodeBump'); bu.inputs['Distance'].default_value = .006; bu.inputs['Strength'].default_value = .5; uvn = t.nodes.new('ShaderNodeTexCoord').outputs['UV']; t.links.new(noise(t, 7, 6, uvn), bu.inputs['Height']); t.links.new(bu.outputs[0], b.inputs['Normal']); fogged(t, b.outputs[0])
+    nr, na = 46, 180; V, U = [], []
+    for i in range(nr + 1):
+        for j in range(na): q = i / nr; a = j * 6.283185 / na; r = .61 / .985 * q; lift = .010 * smooth(.9, 1, np.array(q)) * max(0, math.sin(a * 5 + 1)) + .0022 * math.sin(q * 34 + 2 * math.sin(a * 3)); V.append((r * math.cos(a), DIST - .004 - lift, TY + r * math.sin(a))); U.append((.5 + .5 * q * math.cos(a), .5 + .5 * q * math.sin(a)))
+    F = [(i * na + j, i * na + (j + 1) % na, (i + 1) * na + (j + 1) % na, (i + 1) * na + j) for i in range(nr) for j in range(na)]; mesh('face', V, F, m, sm=True, uv=U)
+    iron = surface('iron', (.12, .11, .10), .4)
+    for i in range(8): a = i * math.pi / 4 + .2; p = C + np.array([math.cos(a) * .588, -.012, math.sin(a) * .588]); v, f, u = tube([p + [0, .012, 0], p, p + [0, -.0015, 0]], [.006, .0075, .002], 10); mesh('pin', v, f, iron, sm=True)
+    gz = 0; log((-.84, DIST + .16, gz - .15), (-.17, DIST + .30, 2.52), .044); log((.84, DIST + .16, gz - .15), (.17, DIST + .30, 2.52), .044); log((.02, DIST + 1.35, gz - .15), (0, DIST + .33, 2.5), .042)
+    log((-.86, DIST + .12, .615), (.86, DIST + .12, .60), .046); log((-.62, DIST + .245, 1.42), (.62, DIST + .245, 1.44), .034)
 
 # ---------------------------------------------------------------- light, air, camera
 w = bpy.data.worlds.new('w'); S.world = w; t = nt(w); N, L = t.nodes, t.links; N.clear(); sky = N.new('ShaderNodeTexSky'); print([i.identifier for i in sky.bl_rna.properties['sky_type'].enum_items])
@@ -347,6 +356,7 @@ cb2 = N.new('ShaderNodeBackground'); cb2.inputs[0].default_value = (1.0, .80, .6
 sd = bpy.data.lights.new('sun', 'SUN'); sd.energy = 9.5; sd.color = (1, .70, .42); sd.angle = math.radians(.9); so = bpy.data.objects.new('sun', sd); S.collection.objects.link(so); so.rotation_euler = Vector((-math.sin(SUN_AZ) * math.cos(SUN_EL), math.cos(SUN_AZ) * math.cos(SUN_EL), math.sin(SUN_EL))).to_track_quat('Z', 'Y').to_euler()
 
 cd = bpy.data.cameras.new('c'); cam = bpy.data.objects.new('c', cd); S.collection.objects.link(cam); S.camera = cam; cam.location = (0, 0, EYE); cam.rotation_euler = (math.pi / 2, 0, 0); cd.clip_end = 20000; cd.clip_start = .05; r = S.render
+PATCH = {10: (-7, 16, -11, 7.2), 25: (-3.2, 10, -4.6, 3), 50: (-1.8, 6, -2.4, 1.6)}
 def pano(l0, l1, a0, a1, W, H):
     cd.type = 'PANO'
     for o in (cd, getattr(cd, 'cycles', cd)):
@@ -355,8 +365,9 @@ def pano(l0, l1, a0, a1, W, H):
     r.resolution_x, r.resolution_y = W, H
 if WHAT == 'base': pano(-39, 39, -37, 41, WIDTH, WIDTH)
 elif WHAT == 'inset': pano(-16, 16, -21, 19, WIDTH, WIDTH * 5 // 4)
+elif WHAT == 'patch': b = PATCH[int(DIST)]; pano(*b, WIDTH, round(WIDTH * (b[3] - b[2]) / (b[1] - b[0])))
 elif WHAT == 'env': pano(-180, 180, -90, 90, WIDTH, WIDTH // 2)
-elif WHAT == 'close': cam.location = (1.15, 14.5, 1.95); cam.rotation_euler = (math.pi / 2 - .1, 0, .318); cd.sensor_fit = 'VERTICAL'; cd.angle_y = math.radians(34); r.resolution_x, r.resolution_y = WIDTH, int(WIDTH / .62)
+elif WHAT == 'close': cam.location = (1.15, DIST - 3.5, 1.95); cam.rotation_euler = (math.pi / 2 - .1, 0, .318); cd.sensor_fit = 'VERTICAL'; cd.angle_y = math.radians(34); r.resolution_x, r.resolution_y = WIDTH, int(WIDTH / .62)
 else: cam.rotation_euler = (math.pi / 2 - .02, 0, 0); cd.sensor_fit = 'VERTICAL'; cd.angle_y = math.radians(40); r.resolution_x, r.resolution_y = WIDTH, int(WIDTH / .7)
 r.engine = 'CYCLES'; c = S.cycles; c.device = 'CPU'; c.samples = SPP; c.use_adaptive_sampling = True; c.adaptive_threshold = .02; c.use_denoising = True; c.denoiser = 'OPENIMAGEDENOISE'; c.max_bounces = 6; c.diffuse_bounces = 3; c.glossy_bounces = 2; c.transmission_bounces = 4; c.transparent_max_bounces = 4; c.caustics_reflective = c.caustics_refractive = False; c.sample_clamp_indirect = 6; r.use_persistent_data = False; c.use_auto_tile = True; c.tile_size = 1024
 S.view_settings.view_transform = 'AgX'
