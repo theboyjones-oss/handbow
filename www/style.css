@@ -22,7 +22,10 @@ button:active{transform:translateY(1px)}
 
 #far{position:fixed;top:calc(var(--top) + 58px);left:0;right:0;text-align:center;font-size:19px;color:#fff;text-shadow:0 0 5px #0c110d,0 1px 10px #0c110d}
 .closeup #far{opacity:0}
-#bar{position:fixed;left:16px;top:27%;height:36%;width:12px;border-radius:6px;background:rgba(12,17,13,.55);box-shadow:0 0 0 1.5px rgba(255,255,255,.2)}
+#wind{position:fixed;left:12px;top:calc(var(--top) + 84px);display:flex;gap:8px}#wind.off{display:none}.closeup #wind{opacity:0}
+#wind figure{width:70px;text-align:center}#wind svg{display:block;width:70px;height:70px;filter:drop-shadow(0 3px 7px rgba(6,10,6,.55))}#wind text{font-family:BC,sans-serif}
+#wind figcaption{margin-top:5px;font-size:17px;line-height:1;white-space:nowrap;color:#fff;text-shadow:0 0 4px #0c110d,0 1px 9px #0c110d,0 0 2px #0c110d}
+#bar{position:fixed;left:16px;top:max(28%,calc(var(--top) + 194px));height:36%;width:12px;border-radius:6px;background:rgba(12,17,13,.55);box-shadow:0 0 0 1.5px rgba(255,255,255,.2)}
 #bar b{position:absolute;left:0;right:0;bottom:0;height:100%;border-radius:6px;background:#fff;transform-origin:bottom;transform:scaleY(0)}
 #bar s{position:absolute;left:-5px;right:-5px;top:7%;height:3px;border-radius:2px;background:var(--gold)}
 #bar span{position:absolute;left:24px;top:calc(7% - 10px);white-space:nowrap;font-size:17px;line-height:22px;color:var(--gold);text-shadow:0 0 5px #0c110d,0 1px 8px #0c110d;opacity:0;transition:opacity .15s}

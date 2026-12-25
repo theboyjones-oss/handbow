@@ -1,15 +1,16 @@
 import { Scene, RANGES, level } from './scene.js';
 import { Tracker } from './tracker.js';
 import { StringHand, SetUp } from './hand.js';
-import { sfx, sound, wake, sleep } from './sound.js';
+import { Wind } from './wind.js';
+import { sfx, sound, wake, sleep, breeze } from './sound.js';
 
 const $ = s => document.querySelector(s), body = document.body, N = window.Native || null, ARROWS = 6;
 const store = {
   get(k, d) { try { const v = N ? N.load(k) : localStorage.getItem('hb_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { const s = JSON.stringify(v); N ? N.save(k, s) : localStorage.setItem('hb_' + k, s); } catch { /* private mode */ } },
 };
-const G = { mode: 'home', touch: false, scores: [], best: store.get('bests', {}), dist: RANGES[store.get('dist', 10)] ? store.get('dist', 10) : 10, cal: store.get('cal', null), opt: { track: 'auto', feel: 'normal', sound: true, ...store.get('opt', {}) }, yaw: 0, pitch: 0, zero: null, aims: [], shown: 0, close: false, flying: false, hand: null, sees: 0, tip: 0, drawn: 0 };
-sound.on = G.opt.sound;
+const G = { mode: 'home', touch: false, scores: [], best: store.get('bests', {}), dist: RANGES[store.get('dist', 10)] ? store.get('dist', 10) : 10, cal: store.get('cal', null), opt: { track: 'auto', feel: 'normal', sound: true, wind: true, ...store.get('opt', {}) }, yaw: 0, pitch: 0, zero: null, aims: [], shown: 0, close: false, flying: false, hand: null, sees: 0, tip: 0, drawn: 0 };
+sound.on = G.opt.sound; const wind = new Wind(); wind.on = G.opt.wind;
 const buzz = k => { if (N) N.haptic(k); else if (navigator.vibrate) navigator.vibrate(k === 2 ? 35 : 12); };
 const flat = () => level(G.dist), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -53,9 +54,9 @@ function loose(power, yaw, pitch) {
     if (n !== G.scores.length) return; G.scores.push(r.score); G.last = { ...r, power }; card();
     r.hit ? sfx.hit() : sfx.miss(); if (r.score) { buzz(1); setTimeout(() => sfx.score(r.score), 160); }
     if (r.hit) setTimeout(() => { if (n === G.scores.length - 1 && G.flying) G.close = true; }, 90);
-    call(r.score || 'Miss', r.score === 10 ? 'Dead centre' : r.score ? '' : r.hit ? 'Just off the edge' : power < 0.9 ? 'Too low. Pull right back.' : 'Wide of the target');
+    call(r.score || 'Miss', r.score === 10 ? 'Dead centre' : r.score ? (Math.abs(r.blown) >= 0.035 ? `Wind took it ${Math.round(Math.abs(r.blown) * 100)} cm ${r.blown > 0 ? 'right' : 'left'}` : '') : r.hit ? 'Just off the edge' : power < 0.9 ? 'Too low. Pull right back.' : 'Wide of the target');
     setTimeout(() => { G.close = false; }, 1850);
-    setTimeout(() => { G.flying = false; string.busy = false; if (G.scores.length >= ARROWS) finish(); }, 2000);
+    setTimeout(() => { G.flying = false; string.busy = false; wind.shift(); if (G.scores.length >= ARROWS) finish(); }, 2000);
   });
 }
 function call(big, small) { const c = $('#call'); c.classList.remove('go'); c.classList.toggle('top', big >= 9); c.textContent = big; c.style.fontSize = typeof big === 'number' ? '' : '92px'; if (small) { const s = document.createElement('small'); s.textContent = small; c.append(s); } void c.offsetWidth; c.classList.add('go'); }
@@ -143,8 +144,8 @@ function drawStep() {
 function showStep() { if (G.mode !== 'setup' || !$('#fill')) return; $('#fill').style.transform = `scaleX(${setUp.fill})`; const w = setUp.why ? (setUp.why === 'nohand' && tracker.dark ? 'It’s too dark to see your hand.' : WHY[setUp.why]) : ''; if ($('#why').textContent !== w) $('#why').textContent = w; }
 
 function play(holding) {
-  scene.collect(); G.scores = []; G.flying = false; G.close = false; G.drawn = 0; G.tip = 0; string.cal = G.cal || string.cal; string.feel = G.opt.feel; string.busy = false; string.drop(); string.state = 'away'; centre(); card();
-  page('play', ''); if (holding) string.hold(performance.now()); else if (!G.touch) say('Point the phone at the target', 1800);
+  wind.round(); scene.collect(); G.scores = []; G.flying = false; G.close = false; G.drawn = 0; G.tip = 0; string.cal = G.cal || string.cal; string.feel = G.opt.feel; string.busy = false; string.drop(); string.state = 'away'; centre(); card();
+  page('play', ''); if (holding) string.hold(performance.now()); else if (wind.on && G.dist > 10 && Math.abs(Math.sin(wind.way)) > 0.42 && wind.base > 2) { const w = Math.sin(wind.way) > 0 ? 'left' : 'right'; say(`Wind from the ${w}. Aim a little ${w}.`, 3200); } else if (!G.touch) say('Point the phone at the target', 1800);
 }
 function finish() {
   const s = G.scores.reduce((a, b) => a + b, 0), was = G.best[G.dist] || 0, top = s > was; if (top) { G.best[G.dist] = s; store.set('bests', G.best); }
@@ -154,9 +155,9 @@ function finish() {
 let backTo = null;
 function options(from) {
   if (from) backTo = from; const o = G.opt, pick = (k, name, list, note = '') => `<fieldset class="pick"><legend>${name}</legend><div>${list.map(([v, t]) => `<button data-k="${k}" data-v="${v}" aria-pressed="${String(o[k]) === v}">${t}</button>`).join('')}</div>${note}</fieldset>`;
-  page('page', `<h2>Options</h2>${pick('feel', 'Letting go', [['light', 'Easy'], ['normal', 'Normal'], ['firm', 'Firm']], '<small>Choose Firm if arrows go off by themselves, or Easy if they’re slow to leave.</small>')}${pick('track', 'Hand tracking', [['auto', 'Auto'], ['full', 'Precise'], ['quick', 'Quick'], ['chip', 'Graphics']], '<small id="stats"></small>')}${pick('sound', 'Sound', [['true', 'On'], ['false', 'Off']])}<button class="go" id="ok">Done</button><div class="row">${G.touch ? '' : '<button class="alt" id="cal">Set up my hand again</button>'}<button class="alt" id="hm">Home</button></div><p style="font-size:17px">Test version ${N ? N.version() : 'in a browser'}</p>`);
+  page('page', `<h2>Options</h2>${pick('feel', 'Letting go', [['light', 'Easy'], ['normal', 'Normal'], ['firm', 'Firm']], '<small>Choose Firm if arrows go off by themselves, or Easy if they’re slow to leave.</small>')}${pick('track', 'Hand tracking', [['auto', 'Auto'], ['full', 'Precise'], ['quick', 'Quick'], ['chip', 'Graphics']], '<small id="stats"></small>')}${pick('wind', 'Wind', [['true', 'Light breeze'], ['false', 'None']])}${pick('sound', 'Sound', [['true', 'On'], ['false', 'Off']])}<button class="go" id="ok">Done</button><div class="row">${G.touch ? '' : '<button class="alt" id="cal">Set up my hand again</button>'}<button class="alt" id="hm">Home</button></div><p style="font-size:17px">Test version ${N ? N.version() : 'in a browser'}</p>`);
   $('#stats').textContent = stats();
-  document.querySelectorAll('.pick button').forEach(b => { b.onclick = async () => { const k = b.dataset.k, v = k === 'sound' ? b.dataset.v === 'true' : b.dataset.v; if (o[k] === v) return; o[k] = v; store.set('opt', o); sound.on = o.sound; string.feel = o.feel; const y = $('#sheet').scrollTop; options(); $('#sheet').scrollTop = y; if (k === 'track' && tracker) await tracker.use(v); }; });
+  document.querySelectorAll('.pick button').forEach(b => { b.onclick = async () => { const k = b.dataset.k, v = k === 'sound' || k === 'wind' ? b.dataset.v === 'true' : b.dataset.v; if (o[k] === v) return; o[k] = v; store.set('opt', o); sound.on = o.sound; wind.on = o.wind; string.feel = o.feel; const y = $('#sheet').scrollTop; options(); $('#sheet').scrollTop = y; if (k === 'track' && tracker) await tracker.use(v); }; });
   $('#ok').onclick = () => { wake(); const f = backTo || home; f(); }; $('#hm').onclick = home; if ($('#cal')) $('#cal').onclick = () => camera(steps);
 }
 function resume() { if (!G.touch && (!tracker || !tracker.stream)) return camera(back2play); back2play(); }
@@ -179,17 +180,24 @@ function tick(now) {
   G.shown += (G.drawn - G.shown) * (1 - Math.exp(-dt * (G.drawn < G.shown ? 40 : 22)));
   const live = G.mode === 'play', held = live && (G.touch ? !!drag.on : string.state === 'held');
   if (held) sfx.draw(G.shown); const q = held ? Math.floor(G.shown * 4 + 0.08) : 0; if (q > step25) buzz(q === 4 ? 1 : 0); step25 = q;
-  scene.frame({ yaw: G.yaw, pitch: G.pitch, draw: held ? G.shown : 0, held, nocked: (live && !G.flying && G.scores.length < ARROWS) || G.mode === 'home', hand: live && !G.touch ? G.hand : null, close: G.close && live, hero: G.mode === 'home', bare: !live && G.mode !== 'home' && G.mode !== 'load', dt, t: now });
+  wind.step(dt, held || G.flying); dials(live); breeze(live && !G.asleep ? wind.speed / 8 : 0);
+  scene.frame({ wind, yaw: G.yaw, pitch: G.pitch, draw: held ? G.shown : 0, held, nocked: (live && !G.flying && G.scores.length < ARROWS) || G.mode === 'home', hand: live && !G.touch ? G.hand : null, close: G.close && live, hero: G.mode === 'home', bare: !live && G.mode !== 'home' && G.mode !== 'load', dt, t: now });
   if (live) {
     $('#bar b').style.transform = `scaleY(${G.shown})`; $('#bar').classList.toggle('full', G.shown > 0.93);
     const s = $('#sight'), o = G.flying ? 0 : held ? 0.35 + 0.65 * G.shown : 0.35; s.style.opacity = G.close ? 0 : o; s.firstElementChild.style.transform = `scale(${1.7 - G.shown * 0.95})`; guide(now);
   }
   body.classList.toggle('closeup', G.close && live); if (raw < 200 && live && !G.close) { slowN = raw > 27 ? slowN + 1 : Math.max(0, slowN - 0.5); if (slowN > 70) { slowN = 0; scene.cheaper(); } }
 }
+let shownWind = '';
+function dials(live) {
+  if (!live) return; const box = $('#wind'); box.classList.toggle('off', !wind.on); if (!wind.on) return;
+  const a = -120 + wind.speed * 24, b = wind.heading * 180 / Math.PI; $('#needle').setAttribute('transform', `rotate(${a.toFixed(1)} 40 40)`); $('#vane').setAttribute('transform', `rotate(${b.toFixed(1)} 40 40)`);
+  const mph = Math.round(wind.speed), t = mph + '|' + wind.from; if (t !== shownWind) { shownWind = t; $('#mph').textContent = mph + ' mph'; $('#from').textContent = wind.from; }
+}
 addEventListener('resize', () => scene && scene.size());
 
 window.HB = {
-  G, string, get tracker() { return tracker; }, scene,
+  G, string, wind, get tracker() { return tracker; }, scene,
   insets(t, b) { document.documentElement.style.setProperty('--top', t + 'px'); document.documentElement.style.setProperty('--bot', b + 'px'); },
   onPause() { G.asleep = true; sleep(); G.woke = !!(tracker && tracker.stream) || G.mode === 'load'; if (tracker) tracker.stop(); string.drop(); drag.on = false; G.drawn = 0; },
   onResume() { if (!G.asleep) return; G.asleep = false; if (!G.touch && G.woke && (G.mode === 'play' || G.mode === 'setup')) { tracker.start().catch(e => trouble('camera', e)); } },

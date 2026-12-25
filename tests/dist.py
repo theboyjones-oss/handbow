@@ -1,7 +1,7 @@
 import sys,time,re,math; sys.path.insert(0,'tests')
 from srv import *
 from PIL import Image
-src=open('tests/app.py').read(); MOCK=re.search(r'MOCK="""(.*?)"""',src,re.S).group(1); exec(src[src.index('def q('):src.index('bad=0')])
+src=open('tests/app.py').read(); MOCK=re.search(r'MOCK=r"""(.*?)"""',src,re.S).group(1); exec(src[src.index('def q('):src.index('bad=0')])
 S=float(sys.argv[1]) if len(sys.argv)>1 else 1
 bad=0
 def ok(n,c,x=''):

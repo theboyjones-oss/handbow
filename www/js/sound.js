@@ -9,6 +9,13 @@ export function wake() {
   if (ac.state === 'suspended') ac.resume();
 }
 export function sleep() { if (ac && ac.state === 'running') ac.suspend(); }
+let air = null;
+/** A breath of wind, louder as it freshens. */
+export function breeze(v) {
+  if (!ac || ac.state !== 'running') return; const want = sound.on && v > 0 ? 0.012 + 0.05 * v : 0;
+  if (!air) { if (!want) return; const s = ac.createBufferSource(), a = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = noise; s.loop = true; a.type = 'lowpass'; a.Q.value = 0.6; g.gain.value = 0; s.connect(a).connect(g).connect(ac.destination); s.start(); air = { a, g, w: -1 }; }
+  if (Math.abs(want - air.w) > 0.002) { air.w = want; air.g.gain.setTargetAtTime(want, ac.currentTime, 0.7); air.a.frequency.setTargetAtTime(260 + 420 * v, ac.currentTime, 0.9); }
+}
 function hiss(f, q, vol, len, type = 'bandpass', to) {
   const s = ac.createBufferSource(), b = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime;
   s.buffer = noise; s.loop = true; b.type = type; b.frequency.setValueAtTime(f, t); if (to) b.frequency.exponentialRampToValueAtTime(to, t + len); b.Q.value = q;

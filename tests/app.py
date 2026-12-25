@@ -1,7 +1,7 @@
 import sys,time,math; sys.path.insert(0,'tests')
 from srv import *
 from PIL import Image
-MOCK="""window.ST={dist:'25'};window.Q='';window.LOGN=[];window.Native={ready(){LOGN.push('ready')},aim(){return Q},load:k=>ST[k]||null,save(k,v){ST[k]=v},keepOn(){},haptic(){},version(){return '0.1'},settings(){LOGN.push('settings')}};"""
+MOCK=r"""window.ST={dist:'25',opt:'{"wind":false}'};window.Q='';window.LOGN=[];window.Native={ready(){LOGN.push('ready')},aim(){return Q},load:k=>ST[k]||null,save(k,v){ST[k]=v},keepOn(){},haptic(){},version(){return '0.1'},settings(){LOGN.push('settings')}};"""
 def q(yaw,pitch):
     # phone upright, back of it facing north, then turned left by yaw and tipped up by pitch
     a=math.radians(90+pitch)/2; X=(math.cos(a),math.sin(a),0,0); b=math.radians(yaw)/2; Z=(math.cos(b),0,0,math.sin(b))

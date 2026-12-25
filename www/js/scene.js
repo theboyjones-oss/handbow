@@ -5,8 +5,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 export const FACE = 0.61, TY = 1.35, EYE = 1.6;
-/** The three ranges. gain: how far the view turns with the phone. full: the zoom at full draw. pic: where the target picture sits, in degrees. */
-export const RANGES = { 10: { gain: 0.6, full: 32, pic: [-7, 16, -11, 7.2] }, 25: { gain: 0.45, full: 21, pic: [-3.2, 10, -4.6, 3] }, 50: { gain: 0.32, full: 13, pic: [-1.8, 6, -2.4, 1.6] } };
+/** The three ranges. gain: how far the view turns with the phone. full: the zoom at full draw. drift: metres an 8 mph crosswind moves a fully drawn arrow. pic: where the target picture sits, in degrees. */
+export const RANGES = { 10: { gain: 0.6, full: 32, drift: 0.045, pic: [-7, 16, -11, 7.2] }, 25: { gain: 0.45, full: 21, drift: 0.13, pic: [-3.2, 10, -4.6, 3] }, 50: { gain: 0.32, full: 13, drift: 0.25, pic: [-1.8, 6, -2.4, 1.6] } };
 /** Straight at the gold from eye height. */
 export const level = d => Math.atan2(TY - EYE, d);
 const V = (x, y, z) => new T.Vector3(x, y, z), lerp = (a, b, k) => a + (b - a) * k, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -100,13 +100,13 @@ class Glove {
 }
 
 /* ---------- pictures wrapped round the archer ---------- */
-const WRAP = { uniforms: () => ({ map: { value: null }, mask: { value: null }, t: { value: 0 }, soft: { value: 0 } }),
+const WRAP = { uniforms: () => ({ map: { value: null }, mask: { value: null }, t: { value: 0 }, soft: { value: 0 }, blow: { value: 0 }, carry: { value: 0 } }),
   vertexShader: 'varying vec2 u;varying vec3 d;void main(){u=uv;d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader: `precision highp float;uniform sampler2D map,mask;uniform float t,soft;varying vec2 u;varying vec3 d;
+  fragmentShader: `precision highp float;uniform sampler2D map,mask;uniform float t,soft,blow,carry;varying vec2 u;varying vec3 d;
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);vec4 h=fract(sin(vec4(dot(i,vec2(127.1,311.7)),dot(i+vec2(1,0),vec2(127.1,311.7)),dot(i+vec2(0,1),vec2(127.1,311.7)),dot(i+vec2(1,1),vec2(127.1,311.7))))*4375.85);return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y);}
 void main(){vec3 k=normalize(d);vec2 a=vec2(atan(k.x,-k.z),asin(k.y))*57.3;if(soft<.5&&abs(a.x)<13.2&&a.y>-17.&&a.y<15.)discard;float m=texture2D(mask,u).r;
-float g=n(a*.22+vec2(t*.55,0.));vec2 w=vec2(sin(t*1.9+a.x*2.3+a.y*1.7)+.6*sin(t*3.1+a.y*4.1),.5*cos(t*2.3+a.x*3.1))*m*(.3+g)*.00042;
-vec3 c=texture2D(map,u+w*SC).rgb;float hz=exp(-pow((a.y-.4)/2.1,2.))*(1.-smoothstep(.0,1.,abs(a.x)/60.));float f=n(vec2(a.x*.16-t*.12,a.y*.75))*.65+n(vec2(a.x*.45-t*.22,a.y*1.6+4.))*.35;c+=vec3(.95,.86,.74)*hz*(f-.42)*.13;
+float g=n(a*.22-vec2(carry*.9,0.));vec2 w=vec2(sin(t*1.9+a.x*2.3+a.y*1.7)+.6*sin(t*3.1+a.y*4.1),.5*cos(t*2.3+a.x*3.1))*m*(.3+g)*.00042*(.45+1.35*blow);
+vec3 c=texture2D(map,u+w*SC).rgb;float hz=exp(-pow((a.y-.4)/2.1,2.))*(1.-smoothstep(.0,1.,abs(a.x)/60.));float f=n(vec2(a.x*.16-carry*.2,a.y*.75+t*.02))*.65+n(vec2(a.x*.45-carry*.36,a.y*1.6+4.-t*.03))*.35;c+=vec3(.95,.86,.74)*hz*(f-.42)*.13;
 float e=soft>0.?smoothstep(0.,.09,min(min(u.x,1.-u.x)*1.2,min(u.y,1.-u.y))):1.;gl_FragColor=vec4(c,e);}` };
 function wrap(map, mask, l0, l1, a0, a1, R, soft) {
   const nx = 40, ny = 40, P = [], U = [], I = []; for (let i = 0; i <= ny; i++) for (let j = 0; j <= nx; j++) { const l = lerp(l0, l1, j / nx) * RAD, a = lerp(a0, a1, i / ny) * RAD; P.push(Math.sin(l) * Math.cos(a) * R, Math.sin(a) * R, -Math.cos(l) * Math.cos(a) * R); U.push(j / nx, i / ny); if (i < ny && j < nx) { const q = i * (nx + 1) + j; I.push(q, q + 1, q + nx + 1, q + 1, q + nx + 2, q + nx + 1); } }
@@ -122,7 +122,7 @@ export class Scene {
     this.world = new T.Scene(); this.cam = new T.PerspectiveCamera(44, 1, 0.1, 400); this.cam.rotation.order = 'YXZ'; this.cam.position.set(0, EYE, 0);
     this.near = new T.Scene(); this.eye = new T.PerspectiveCamera(56, 1, 0.02, 5);
     this.shut = new T.PerspectiveCamera(33, 1, 0.1, 200); this.shut.rotation.order = 'YXZ'; this.shut.position.set(1.15, 1.95, -14.5); this.shut.rotation.set(-0.1, 0.318, 0);
-    this.arrows = []; this.draw = 0; this.kick = 0; this.sway = V(); this.held = 0; this.free = V(0, -0.3, -0.4); this.fade = 0; this.jolt = 0; this.push = 0; this.ok = false; this.D = 25; this.size();
+    this.arrows = []; this.draw = 0; this.kick = 0; this.sway = V(); this.held = 0; this.free = V(0, -0.3, -0.4); this.fade = 0; this.jolt = 0; this.push = 0; this.ok = false; this.carry = 0; this.wind = { x: 0, z: 0, speed: 0 }; this.D = 25; this.size();
     this.ready = this.build();
   }
 
@@ -179,9 +179,9 @@ export class Scene {
 
   /** One picture. s: { yaw, pitch, draw, held, nocked, hand, close, bare, hero, dt, t } */
   frame(s) {
-    if (!this.ok) { this.r.clear(); return; } const { dt } = s, k = c => 1 - Math.exp(-c * dt), T1 = s.t / 1000;
+    if (!this.ok) { this.r.clear(); return; } const { dt } = s, W = (this.wind = s.wind), k = c => 1 - Math.exp(-c * dt), T1 = s.t / 1000;
     this.draw += (s.draw - this.draw) * k(s.held ? 26 : 60); this.held += ((s.held ? 1 : 0) - this.held) * k(18); this.kick *= Math.exp(-9 * dt); this.jolt *= Math.exp(-7 * dt); const buzz = this.kick * Math.sin(s.t * 0.09) * 0.02, d = this.draw, b = this.bow;
-    for (const m of this.wraps) { m.material.uniforms.t.value = T1; m.visible = !s.close; } this.plate.visible = s.close; for (const o of [...this.flags, this.leaves, this.dust]) o.visible = !s.close;
+    this.carry += dt * (0.12 + W.x * 0.16); for (const m of this.wraps) { const u = m.material.uniforms; u.t.value = T1; u.blow.value = W.speed / 8; u.carry.value = this.carry; m.visible = !s.close; } this.plate.visible = s.close; for (const o of [...this.flags, this.leaves, this.dust]) o.visible = !s.close;
     for (const d in this.pics) this.pics[d].visible = !s.close && +d === this.D; if (s.close) { this.push += dt; const c = this.shut; c.fov = (this.wide ? 21 : 33.5) - 2.4 * (1 - Math.exp(-this.push * 1.5)); c.rotation.set(-0.1 + this.jolt * Math.sin(s.t * 0.07) * 0.004, 0.318 + this.jolt * Math.sin(s.t * 0.083) * 0.004, 0); c.updateProjectionMatrix(); } else this.push = 0;
     this.live(dt, T1); this.stepArrows(dt); for (const o of this.arrows) { const f = s.close ? 1.45 : (o.live ? 1.7 : 2) * Math.max(1, this.D / 18); o.a.userData.fat.scale.set(f, f, 1); if (o.dark) o.dark.visible = s.close; }
     const c = this.cam; c.rotation.set(s.pitch + this.kick * Math.sin(s.t * 0.05) * 0.0035, s.yaw + this.kick * Math.sin(s.t * 0.061) * 0.0035, 0); const fov = lerp(46, RANGES[this.D].full, ease(0, 1, d)) + (s.hero ? 4 : 0); c.fov = this.wide ? fov * 0.62 : fov; c.updateProjectionMatrix();
@@ -204,9 +204,15 @@ export class Scene {
 
   /** Cloth, leaves, dust and flying straw. */
   live(dt, t) {
-    for (const f of this.flags) { if (!f.visible) break; const p = f.geometry.attributes.position, R = f.userData.rest; for (let i = 0; i < p.count; i++) { const x = R[i * 3], y = R[i * 3 + 1], d = (0.815 - y) / 1.63, q = t * 2.1 + f.userData.s * 1.3; p.setXYZ(i, x + d * d * 0.05 * Math.sin(q * 0.6), y, d * (0.10 * Math.sin(q - d * 4.5 + x * 3) + 0.05 * Math.sin(q * 1.9 - d * 9 + x * 7))); } p.needsUpdate = true; f.geometry.computeVertexNormals(); }
+    // Pennants hang in a calm and swing out along the wind as it picks up.
+    const W = this.wind, sp = W.speed / 8, ux = W.speed > 0.05 ? W.x / W.speed : 0, uz = W.speed > 0.05 ? W.z / W.speed : 0, lean = 0.95 * sp, fl = 0.25 + 0.95 * sp;
+    for (const f of this.flags) {
+      if (!f.visible) break; const p = f.geometry.attributes.position, R = f.userData.rest; this.ft = (this.ft || 0) + dt * (0.6 + 1.5 * sp); const q = this.ft * 1.5 + f.userData.s * 1.3;
+      for (let i = 0; i < p.count; i++) { const x = R[i * 3], d = (0.815 - R[i * 3 + 1]) / 1.63, l = d * 1.63, th = lean * (0.55 + 0.45 * d) + 0.05 * fl * Math.sin(q * 1.3 - d * 3) * d, out = l * Math.sin(th); p.setXYZ(i, x + out * ux + d * d * 0.03 * Math.sin(q * 0.6), 0.815 - l * Math.cos(th), out * uz + fl * d * (0.09 * Math.sin(q * 1.4 - d * 4.5 + x * 3) + 0.045 * Math.sin(q * 2.7 - d * 9 + x * 7))); }
+      p.needsUpdate = true; f.geometry.computeVertexNormals();
+    }
     const M = this._m || (this._m = new T.Object3D());
-    if (this.leaves.visible) { this.lp.forEach((l, i) => { l.y -= l.v * dt; l.x += (0.32 + 0.35 * Math.sin(t * 0.9 + l.a)) * dt; l.a += dt * (1.3 + l.v * 2); l.b += dt * 1.7; if (l.y < -0.2) { l.y = 4.6 + Math.random(); l.x = (Math.random() - 0.62) * 7; } if (l.x > 4.2) l.x -= 8; M.position.set(l.x, l.y, l.z); M.rotation.set(l.a, l.b, Math.sin(l.a) * 0.8); M.scale.setScalar(l.s); M.updateMatrix(); this.leaves.setMatrixAt(i, M.matrix); }); this.leaves.instanceMatrix.needsUpdate = true; const p = this.dust.geometry.attributes.position; for (let i = 0; i < p.count; i++) { let x = p.getX(i) + dt * (0.05 + 0.04 * Math.sin(t * 0.5 + i)), y = p.getY(i) + dt * 0.03 * Math.sin(t * 0.7 + i * 2.1); if (x > 2.6) x = -2.6; p.setXY(i, x, y); } p.needsUpdate = true; }
+    if (this.leaves.visible) { this.lp.forEach((l, i) => { l.y -= l.v * dt; l.x += (W.x * 0.21 + 0.3 * Math.sin(t * 0.9 + l.a)) * dt; l.z = clamp(l.z + W.z * 0.1 * dt, -14, -2.6); l.a += dt * (1.3 + l.v * 2); l.b += dt * 1.7; if (l.y < -0.2) { l.y = 4.6 + Math.random(); l.x = (Math.random() - 0.5) * 7 - W.x * 0.3; l.z = -3 - Math.random() * 11; } if (l.x > 4.4) l.x -= 8.6; else if (l.x < -4.4) l.x += 8.6; M.position.set(l.x, l.y, l.z); M.rotation.set(l.a, l.b, Math.sin(l.a) * 0.8); M.scale.setScalar(l.s); M.updateMatrix(); this.leaves.setMatrixAt(i, M.matrix); }); this.leaves.instanceMatrix.needsUpdate = true; const p = this.dust.geometry.attributes.position; for (let i = 0; i < p.count; i++) { let x = p.getX(i) + dt * (W.x * 0.05 + 0.04 * Math.sin(t * 0.5 + i)), y = p.getY(i) + dt * 0.03 * Math.sin(t * 0.7 + i * 2.1); if (x > 2.6) x = -2.6; else if (x < -2.6) x = 2.6; p.setXY(i, x, y); } p.needsUpdate = true; }
     this.bt += dt; if (this.bits.visible) { const slow = 0.55; this.bp.forEach((b, i) => { b.v.y -= 5.5 * dt * slow; b.v.multiplyScalar(1 - 1.4 * dt); b.p.addScaledVector(b.v, dt * slow); b.r.x += dt * 5; b.r.y += dt * 4; M.position.copy(b.p); M.rotation.set(b.r.x, b.r.y, b.r.z); M.scale.set(1, 1, b.l * clamp(2.6 - this.bt * 1.6, 0.001, 1)); M.updateMatrix(); this.bits.setMatrixAt(i, M.matrix); }); this.bits.instanceMatrix.needsUpdate = true; if (this.bt > 1.7) this.bits.visible = false; }
   }
 
@@ -216,7 +222,9 @@ export class Scene {
     // How much to loft the arrow so that a full draw comes down exactly on the ring at this distance.
     let p = pitch; for (let i = 0; i < 7; i++) { const t = (D / Math.cos(p) - 0.9 - L) / 58, y = EYE + D * Math.tan(p) - 0.5 * 9.81 * t * t - L * Math.sin(Math.atan(9.81 * t / 58)); p += Math.atan2(want - y, D); }
     const a = makeArrow(); a.position.set(0, EYE, 0); const vel = V(-Math.sin(yaw) * Math.cos(p), Math.sin(p), -Math.cos(yaw) * Math.cos(p)).multiplyScalar(v);
-    a.position.addScaledVector(vel, 0.9 / v); this.world.add(a); this.arrows.push({ a, vel, done, live: true, shake: 0 }); return a;
+    a.position.addScaledVector(vel, 0.9 / v); this.world.add(a);
+    const T0 = (D - 0.9 - L) / 58, k = 2 * RANGES[D].drift / (T0 * T0) / 8; // the breeze is a steady gentle push for the whole flight
+    this.arrows.push({ a, vel, done, live: true, shake: 0, ax: this.wind.x * k, az: this.wind.z * k, air: 0 }); return a;
   }
   stepArrows(dt) {
     const DIST = this.D;
@@ -224,11 +232,11 @@ export class Scene {
       const B = o.a.userData.body; if (!o.live) { if (o.shake > 0.004) { o.shake *= Math.exp(-3.6 * dt); o.age += dt; B.rotation.x = Math.sin(o.age * 95) * o.shake * 0.055; B.rotation.y = Math.sin(o.age * 81 + 1) * o.shake * 0.03; } continue; }
       const left = Math.min(dt, 0.05), n = 4;
       for (let i = 0; i < n && o.live; i++) {
-        const h = left / n, p = o.a.position, z0 = p.z, y0 = p.y, x0 = p.x; p.addScaledVector(o.vel, h); p.y -= 0.5 * 9.81 * h * h; o.vel.y -= 9.81 * h;
+        const h = left / n, p = o.a.position, z0 = p.z, y0 = p.y, x0 = p.x; p.addScaledVector(o.vel, h); p.y -= 0.5 * 9.81 * h * h; p.x += 0.5 * o.ax * h * h; p.z += 0.5 * o.az * h * h; o.vel.y -= 9.81 * h; o.vel.x += o.ax * h; o.vel.z += o.az * h; o.air += h;
         const dir = o.vel.clone().normalize(), hz = p.z + dir.z * L, hz0 = z0 + dir.z * L;
         if (hz <= -DIST && hz0 > -DIST) {
           const u = (hz0 + DIST) / (hz0 - hz), x = lerp(x0, p.x, u) + dir.x * L, y = lerp(y0, p.y, u) + dir.y * L, r = Math.hypot(x, y - TY);
-          if (r < 0.7) { p.set(x, y, -DIST).addScaledVector(dir, 0.1 - L); this.stick(o, dir); this.shadow(o, x, y); this.jolt = 1; this.burst(V(x, y, -DIST + 0.02), dir, true); o.done({ hit: true, x, y: y - TY, r, score: r <= FACE ? Math.max(1, 10 - Math.floor(r / FACE * 10)) : 0 }); break; }
+          if (r < 0.7) { p.set(x, y, -DIST).addScaledVector(dir, 0.1 - L); this.stick(o, dir); this.shadow(o, x, y); this.jolt = 1; this.burst(V(x, y, -DIST + 0.02), dir, true); o.done({ hit: true, x, y: y - TY, r, blown: 0.5 * o.ax * o.air * o.air, score: r <= FACE ? Math.max(1, 10 - Math.floor(r / FACE * 10)) : 0 }); break; }
         }
         if (p.y + dir.y * L < 0.02) { p.y = 0.02 - dir.y * (L - 0.12); this.stick(o, dir); this.burst(p.clone().addScaledVector(dir, L - 0.1), dir, false); o.done({ hit: false, z: p.z, score: 0 }); } else if (p.z < -DIST - 28) { o.live = false; o.a.visible = false; o.done({ hit: false, z: p.z, score: 0 }); }
       }

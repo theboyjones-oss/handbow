@@ -2,7 +2,7 @@ import sys,time; sys.path.insert(0,'tests')
 from srv import *
 from PIL import Image
 with sync_playwright() as p:
-    b,pg=chrome(p,'/tmp/hand.y4m',s=1); U=serve(); E=pg.evaluate; pg.goto(U); pg.wait_for_function("window.HB&&HB.G.mode=='home'",timeout=90000); E("HB.insets(28,16)")
+    b,pg=chrome(p,'/tmp/hand.y4m',s=1); U=serve(); E=pg.evaluate; pg.goto(U); pg.wait_for_function("window.HB&&HB.G.mode=='home'",timeout=90000); E("HB.insets(28,16);HB.wind.on=false")
     E("()=>{window.LOG=[];const s=HB.string,o={...s.on};for(const k in o)s.on[k]=a=>{LOG.push([k,a&&a.power?+a.power.toFixed(2):a||'']);o[k](a)}}")
     pg.click('#go'); t0=time.time(); last=''; shots=[]; k=0
     while time.time()-t0<90:
