@@ -1,28 +1,31 @@
-import { StringHand, SetUp } from '../www/js/hand.js';
+import { StringHand, SetUp, reach } from '../www/js/hand.js';
 let bad = 0; const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? 'ok  ' : 'BAD ', n, x); };
-let seed = 5; const R = () => (seed = seed * 16807 % 2147483647) / 2147483647, N = s => s * (R() + R() + R() + R() - 2);
-const cal = { open: 0.92, grip: 0.45, near: 0.2, travel: 0.26 };
-function run(script, { fps = 25, no = 0.02, nz = 0.012, feel = 'normal', lose = 0 } = {}) {
-  const log = [], h = new StringHand({ ...cal }, { grab: () => log.push(['grab', T]), shoot: a => log.push(['shoot', T, a.power, a.at]), slack: w => log.push(['slack', T, w]), far: () => log.push(['far', T]) }, feel); let T = 0;
-  for (const [ms, o0, o1, z0, z1] of script) { const n = Math.round(ms / 1000 * fps); for (let i = 0; i < n; i++) { const u = i / Math.max(1, n - 1); T += 1000 / fps; h.feed(o0 === null || R() < lose ? null : { open: o0 + (o1 - o0) * u + N(no), z: (z0 + (z1 - z0) * u) * (1 + N(nz)), x: .5, y: .5 }, T); } }
+let seed = 5; const R = () => (seed = seed * 16807 % 2147483647) / 2147483647, N = s => s * (R() + R() + R() + R() - 2), cl = v => Math.min(1, Math.max(0, v));
+// each step: ms, closed from, closed to, distance from, distance to. null = hand not seen
+function run(script, { fps = 25, no = 0.05, nz = 0.012, feel = 'normal', lose = 0, cal = { travel: .26, far: .46 }, busy = 0 } = {}) {
+  const log = []; let T = 1000; const h = new StringHand({ ...cal }, { grab: () => log.push(['grab', T]), shoot: a => log.push(['shoot', T, a.power, a.at]), slack: w => log.push(['slack', T, w]) }, feel);
+  for (const [ms, c0, c1, z0, z1] of script) { const n = Math.round(ms / 1000 * fps); for (let i = 0; i < n; i++) { const u = i / Math.max(1, n - 1); T += 1000 / fps; h.busy = T < 1000 + busy; h.feed(c0 === null || R() < lose ? null : { closed: cl(c0 + (c1 - c0) * u + N(no)), z: (z0 + (z1 - z0) * u) * (1 + N(nz)), x: .5, y: .5 }, T); } }
   return log;
 }
-const names = l => l.map(q => q[0]).join(' ');
-const open = [500, .92, .92, .2, .2], grab = [150, .92, .45, .2, .2], pull = [700, .45, .45, .2, .47], hold = ms => [ms, .45, .45, .47, .47];
-for (const fps of [12, 18, 30, 50]) {
-  let good = 0, pw = 0; for (let i = 0; i < 200; i++) { const l = run([open, grab, pull, hold(1500), [130, .45, .92, .47, .44], [400, .92, .92, .44, .4]], { fps }); if (names(l) === 'grab shoot') { good++; pw += l[1][2]; } }
-  ok(`${fps} looks a second: one grab, one shot`, good >= 198, `${good}/200, mean power ${(pw / good).toFixed(2)}`);
-}
-{ let f = 0; for (let i = 0; i < 100; i++) if (names(run([open, grab, pull, hold(12000)], { no: 0.07, nz: 0.04 })) !== 'grab') f++; ok('shaky 12 second hold never fires by itself', f === 0, f + '/100'); }
-{ let f = 0; for (let i = 0; i < 100; i++) if (names(run([open, grab, pull, hold(12000)], { no: 0.07, nz: 0.04, feel: 'light' })) !== 'grab') f++; console.log('info  same on Easy release', f + '/100'); }
-{ let g = 0; for (let i = 0; i < 100; i++) if (names(run([open, grab, pull, hold(1000), [280, null], [400, .92, .92, .45, .45]])) === 'grab shoot') g++; ok('release lost to motion blur still shoots', g >= 98, g + '/100'); }
-{ let g = 0; for (let i = 0; i < 100; i++) if (names(run([open, grab, pull, hold(3000), [130, .45, .92, .47, .45], [400, .92, .92, .45, .45]], { lose: .2 })) === 'grab shoot') g++; ok('one look in five missing', g >= 95, g + '/100'); }
-{ const l = run([open, grab, pull, hold(500), [900, null]]); ok('hand gone: string eased down, no shot', names(l) === 'grab slack' && l[1][2] === 'lost', names(l)); }
-{ const l = run([open, grab, [400, .45, .45, .2, .21], [130, .45, .92, .21, .21], [300, .92, .92, .21, .21]]); ok('letting go without pulling does not shoot', names(l) === 'grab slack', names(l)); }
-{ const l = run([open, grab, [500, .45, .45, .2, .33], hold(0), [600, .45, .45, .33, .33], [130, .45, .92, .33, .33], [300, .92, .92, .33, .33]]); ok('half pull gives about half power', l[1] && Math.abs(l[1][2] - .5) < .1, l[1] && l[1][2].toFixed(2)); }
-{ const l = run([[500, .92, .92, .46, .46], [150, .92, .45, .46, .46], [500, .45, .45, .46, .46]]); ok('grabbing too far back is refused', !names(l).includes('grab') && names(l).includes('far')); }
-{ const l = run([[1500, .45, .45, .2, .2]]); ok('a fist alone does not grab until it has opened', l.length === 0); }
-{ const l = run([open, grab, pull, hold(800), [700, .45, .92, .47, .47], [300, .92, .92, .47, .47]]); ok('a slow release still shoots at full power', l[1] && l[1][2] > .9, l[1] && l[1][2].toFixed(2)); }
-{ const l = run([open, grab, pull, hold(800), [600, .45, .45, .47, .2], [300, .45, .45, .2, .2], [130, .45, .92, .2, .2], [300, .92, .92, .2, .2]]); ok('easing back down cancels the shot', names(l) === 'grab slack', names(l)); }
-{ let g = 0, c; for (let i = 0; i < 100; i++) { const s = []; const S = new SetUp((n, k) => { s.push(n); c = { ...k }; }); let t = 0; for (const [ms, o0, o1, z0, z1] of [[400, null], [900, .9, .9, .2, .2], [200, .9, .42, .2, .2], [1100, .42, .42, .2, .2], [800, .42, .42, .2, .46], [1500, .42, .42, .46, .46]]) for (let k = 0; k < ms / 40; k++) { const u = k / (ms / 40); t += 40; S.feed(o0 === null ? null : { open: o0 + (o1 - o0) * u + N(.02), z: (z0 + (z1 - z0) * u) * (1 + N(.012)), x: .5, y: .5 }, t); } if (s.join() === 'grip,pull,loose') g++; } ok('set-up finishes', g >= 98, `${g}/100 ${JSON.stringify(c)}`); }
+const names = l => l.map(q => q[0]).join(' '), many = (n, s, o, want = 'grab shoot') => { let g = 0; for (let i = 0; i < n; i++) if (names(run(typeof s === 'function' ? s() : s, o)) === want) g++; return g; };
+const game = (o, c, z = .2, far = .46) => [[500, o, o, z, z], [160, o, c, z, z], [700, c, c, z, far], [900, c, c, far, far], [140, c, o, far, far], [400, o, o, far, far]];
+for (const fps of [10, 15, 25, 40]) { const g = many(200, game(0, .95), { fps }); ok(`${fps} looks a second: one grab, one shot`, g >= 197, g + '/200'); }
+for (const [n, o, c] of [['tight fist', 0, 1], ['loose hook', .05, .6], ['light pinch', .1, .65], ['half-curled hand that closes', .3, .8], ['stiff hand, barely closing', .12, .5], ['relaxed to loose', .25, .62]]) { const g = many(200, game(o, c)); ok(`${n}: grabs and shoots`, g >= 190, g + '/200'); }
+{ let g = 0; for (let i = 0; i < 100; i++) if (names(run([[600, null], [900, .85, .85, .2, .2]])) === 'grab') g++; ok('hand that arrives already closed takes the string', g >= 99, g + '/100'); }
+for (const z of [.14, .25, .33, .42]) { const l = run([[500, 0, 0, z, z], [160, 0, .9, z, z], [700, .9, .9, z, Math.max(.46, z + .14)], [600, .9, .9, Math.max(.46, z + .14), Math.max(.46, z + .14)], [140, .9, 0, .46, .46], [300, 0, 0, .46, .46]]); ok(`grabbing ${z * 100 | 0} cm away still reaches full draw`, l[1] && l[1][2] > .9, l[1] && l[1][2].toFixed(2)); }
+{ const l = run([[7600, .1, .1, .2, .2], [300, .1, .4, .2, .2], [500, .42, .42, .2, .2]]); ok('after a few seconds of trying, a small close is enough', names(l).startsWith('grab'), names(l)); }
+{ let f = 0; for (let i = 0; i < 100; i++) if (names(run([[6000, .12, .12, .2, .3]], { no: .08 })) !== '') f++; ok('an open hand waving about does not grab', f <= 2, f + '/100'); }
+for (const feel of ['light', 'normal', 'firm']) { let f = 0; for (let i = 0; i < 100; i++) if (names(run([...game(0, .9).slice(0, 3), [12000, .9, .9, .46, .46]], { no: .1, nz: .04, feel })) !== 'grab') f++; ok(`shaky 12 second hold, ${feel}: never lets go`, f <= (feel === 'light' ? 3 : 0), f + '/100'); }
+{ let f = 0; for (let i = 0; i < 100; i++) if (names(run([...game(.05, .6).slice(0, 3), [6000, .6, .6, .46, .46]], { no: .06, nz: .03 })) !== 'grab') f++; ok('loose hook held 6 seconds stays held', f <= 2, f + '/100'); }
+{ const s = [...game(0, .9).slice(0, 4), [320, null], [400, 0, 0, .45, .45]], g = many(100, s); ok('release lost to blur still shoots', g >= 98, g + '/100'); }
+{ const s = [...game(0, .9).slice(0, 3), [900, null], [800, .9, .9, .46, .46], [140, .9, 0, .46, .46], [300, 0, 0, .46, .46]], g = many(100, s); ok('tracking lost for 0.9 s mid-pull: string stays in hand', g >= 97, g + '/100'); }
+{ const g = many(100, game(0, .9), { lose: .25 }); ok('one look in four missing', g >= 94, g + '/100'); }
+{ const l = run([...game(0, .9).slice(0, 4), [1700, null]]); ok('hand gone: string eased down, no shot', names(l) === 'grab slack' && l[1][2] === 'lost', names(l)); }
+{ const l = run([[500, 0, 0, .2, .2], [160, 0, .9, .2, .2], [500, .9, .9, .2, .2], [140, .9, 0, .2, .2], [400, 0, 0, .2, .2]]); ok('letting go without pulling does not shoot', names(l) === 'grab slack', names(l)); }
+{ const l = run([[400, 0, 0, .2, .2], [160, 0, .9, .2, .2], [500, .9, .9, .2, .33], [600, .9, .9, .33, .33], [140, .9, 0, .33, .33], [300, 0, 0, .33, .33]]); ok('half pull gives about half power', l[1] && Math.abs(l[1][2] - .5) < .12, l[1] && l[1][2].toFixed(2)); }
+{ const l = run([[400, 0, 0, .2, .2], [600, .9, .9, .2, .2]], { busy: 900 }); ok('closing a bit early, before the next arrow is ready, still grabs', names(l) === 'grab', names(l)); }
+{ const l = run([...game(0, .9), [160, 0, .9, .3, .3], [700, .9, .9, .3, .47], [500, .9, .9, .47, .47], [140, .9, 0, .47, .47], [300, 0, 0, .47, .47]]); ok('straight into a second arrow', names(l) === 'grab shoot grab shoot', names(l)); }
+{ let h = { travel: .30, far: .52 }; const s = new StringHand(h, { grab() {}, shoot() {}, slack() {}, learn: c => { h = c; } }); let T = 0; for (let k = 0; k < 6; k++) for (const [ms, c, z0, z1] of [[500, 0, .2, .2], [700, .9, .2, .41], [900, .9, .41, .41], [400, 0, .41, .41]]) for (let i = 0; i < ms / 40; i++) { T += 40; s.feed({ closed: c, z: z0 + (z1 - z0) * i / (ms / 40), x: .5, y: .5 }, T); } ok('a shorter comfortable pull becomes full after a few arrows', h.travel < .25, h.travel.toFixed(3)); }
+ok('old saved set-up carries over', Math.abs(reach({ open: .9, grip: .4, near: .19, travel: .25 }).far - .44) < .001);
+{ let g = 0, c; for (let i = 0; i < 100; i++) { const s = []; const S = new SetUp((n, k) => { s.push(n); c = k || c; }); let t = 0; for (const [ms, a, b, z0, z1] of [[400, null], [500, .1, .1, .2, .2], [200, .1, .7, .2, .2], [400, .7, .7, .2, .2], [800, .7, .7, .2, .46], [1200, .7, .7, .46, .46]]) for (let k = 0; k < ms / 40; k++) { const u = k / (ms / 40); t += 40; if (S.step !== 'loose') S.feed(a === null ? null : { closed: cl(a + (b - a) * u + N(.05)), z: (z0 + (z1 - z0) * u) * (1 + N(.012)), x: .5, y: .5 }, t); } if (s.join() === 'pull,loose') g++; } ok('set-up finishes in two steps', g >= 97, `${g}/100 ${JSON.stringify(c)}`); }
 process.exit(bad ? 1 : 0);

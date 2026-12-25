@@ -8,7 +8,7 @@ The camera picture is only ever looked at on the phone. The app refuses every ou
 
 ## What is where
 
-- `www/js/hand.js`: turns 21 hand points into grab, pull and release, and the three-step set-up. No screen code
+- `www/js/hand.js`: turns 21 hand points into grab, pull and release, and an optional pull measurement. A fist, a hook or a pinch all count as grabbing. No screen code
 - `www/js/tracker.js`, `www/js/worker.js`: the selfie camera and Google's hand tracker, running off the main thread
 - `www/js/wind.js`: the breeze, 8 mph at most
 - `www/js/scene.js`: the range, bow, arrow flight, and the player's hand as a leather glove
@@ -18,7 +18,7 @@ The camera picture is only ever looked at on the phone. The app refuses every ou
 - `www/js/sound.js`: all sounds, made on the spot
 - `www/vision`: Google's hand tracker (MediaPipe) and its two hand models
 - `app/`: the Android app
-- `tests/string.mjs`: thousands of made-up shots. `tests/wind.mjs`, `tests/windy.py`: the breeze and how far it moves an arrow. `tests/dist.py`: a round at every distance. `tests/hand.py`: a full game played from a filmed hand, made by `tests/film.py`
+- `tests/string.mjs`: thousands of made-up shots. `tests/wind.mjs`, `tests/windy.py`: the breeze and how far it moves an arrow. `tests/dist.py`: a round at every distance. `tests/hand.py`: a full game played from a filmed hand, made by `tests/film.py`. `tests/grips.py`: the same with six different ways of closing a hand
 
 `build.sh 2 0.2` bundles `www` and makes a signed `Handbow.apk` with version code 2, version 0.2. Pushing a new `Handbow.apk` to `main` publishes it as a release. It needs npm packages `three@0.188 esbuild @mediapipe/tasks-vision@1.5.0` in `node_modules`.
 

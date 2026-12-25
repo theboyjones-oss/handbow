@@ -1,6 +1,6 @@
 import { Scene, RANGES, level } from './scene.js';
 import { Tracker } from './tracker.js';
-import { StringHand, SetUp } from './hand.js';
+import { StringHand, SetUp, reach } from './hand.js';
 import { Wind } from './wind.js';
 import { sfx, sound, wake, sleep, breeze } from './sound.js';
 
@@ -9,7 +9,7 @@ const store = {
   get(k, d) { try { const v = N ? N.load(k) : localStorage.getItem('hb_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { const s = JSON.stringify(v); N ? N.save(k, s) : localStorage.setItem('hb_' + k, s); } catch { /* private mode */ } },
 };
-const G = { mode: 'home', touch: false, scores: [], best: store.get('bests', {}), dist: RANGES[store.get('dist', 10)] ? store.get('dist', 10) : 10, cal: store.get('cal', null), opt: { track: 'auto', feel: 'normal', sound: true, wind: true, ...store.get('opt', {}) }, yaw: 0, pitch: 0, zero: null, aims: [], shown: 0, close: false, flying: false, hand: null, sees: 0, tip: 0, drawn: 0 };
+const G = { mode: 'home', touch: false, scores: [], best: store.get('bests', {}), dist: RANGES[store.get('dist', 10)] ? store.get('dist', 10) : 10, cal: store.get('cal', null), opt: { track: 'auto', feel: 'normal', sound: true, wind: true, ...store.get('opt', {}) }, yaw: 0, pitch: 0, zero: null, aims: [], shown: 0, close: false, flying: false, hand: null, sees: 0, tip: 0, drawn: 0, grabs: 0, shots: store.get('shots', 0), at: null };
 sound.on = G.opt.sound; const wind = new Wind(); wind.on = G.opt.wind;
 const buzz = k => { if (N) N.haptic(k); else if (navigator.vibrate) navigator.vibrate(k === 2 ? 35 : 12); };
 const flat = () => level(G.dist), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -39,16 +39,16 @@ function aim(dt, now) {
 function aimAt(t) { const w = G.aims.filter(a => a.t <= t - 20 && a.t >= t - 150); if (!w.length) return { y: G.yaw, p: G.pitch }; return { y: w.reduce((s, a) => s + a.y, 0) / w.length, p: w.reduce((s, a) => s + a.p, 0) / w.length }; }
 
 /* ---------- one shot ---------- */
-const string = new StringHand(G.cal || { open: 0.92, grip: 0.45, near: 0.22, travel: 0.28 }, {
-  grab() { sfx.grab(); buzz(1); if (Math.abs(G.yaw) > 0.15 || Math.abs(G.pitch - flat()) > 0.15) { centre(); say('Aim centred on the target', 1500); } },
+const string = new StringHand(G.cal, {
+  grab() { sfx.grab(); buzz(2); G.grabs++; if (Math.abs(G.yaw) > 0.15 || Math.abs(G.pitch - flat()) > 0.15) { centre(); say('Aim centred on the target', 1500); } },
   shoot({ power, at }) { const a = aimAt(at); loose(power, a.y, a.p); },
-  slack(why) { G.drawn = 0; say(why === 'lost' ? 'Lost sight of your hand. Grab the string again.' : 'Pull further back before you let go.', 2400); },
-  far() { say('Bring your hand closer to the phone, then grab.', 1600); },
+  slack(why) { G.drawn = 0; say(why === 'lost' ? 'Lost sight of your hand. Raise it to the camera again.' : 'Pull back further, then open your hand.', 2200); },
+  learn(cal) { G.cal = cal; store.set('cal', cal); },
 }, G.opt.feel);
 
 function loose(power, yaw, pitch) {
   if (G.mode !== 'play' || G.flying) return;
-  G.flying = true; string.busy = true; G.drawn = 0; $('#hint').textContent = ''; sfx.loose(power); buzz(2);
+  G.flying = true; string.busy = true; if (!G.touch) store.set('shots', ++G.shots); G.drawn = 0; $('#hint').textContent = ''; sfx.loose(power); buzz(2);
   const n = G.scores.length;
   scene.shoot(power, yaw, pitch, r => {
     if (n !== G.scores.length) return; G.scores.push(r.score); G.last = { ...r, power }; card();
@@ -62,12 +62,21 @@ function loose(power, yaw, pitch) {
 function call(big, small) { const c = $('#call'); c.classList.remove('go'); c.classList.toggle('top', big >= 9); c.textContent = big; c.style.fontSize = typeof big === 'number' ? '' : '92px'; if (small) { const s = document.createElement('small'); s.textContent = small; c.append(s); } void c.offsetWidth; c.classList.add('go'); }
 function card() { $('#far').textContent = G.dist + ' metres'; const o = $('#card'); o.innerHTML = ''; for (let i = 0; i < ARROWS; i++) { const l = document.createElement('li'); if (i < G.scores.length) { l.className = 'c' + G.scores[i]; l.textContent = G.scores[i] || '–'; } else if (i === G.scores.length) l.className = 'now'; o.append(l); } }
 function say(t, ms = 1800) { $('#hint').textContent = t; G.tip = performance.now() + ms; }
+/** The ghost hand's little loop: reach, close, pull, open. Shown while no hand is in view. */
+function demo(now) {
+  const idle = now - Math.max(G.sees, G.began || 0), show = G.mode === 'play' && !G.touch && !G.flying && string.state === 'away' && idle > (G.shots < 3 ? 900 : 3500); if (!show) { G.demo0 = 0; return { show: false, closed: 0, pull: 0, step: 0 }; }
+  if (!G.demo0) G.demo0 = now; const t = ((now - G.demo0) / 1000) % 5.4, e = (a, b) => { const k = clamp((t - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+  return { show: t < 4.7, closed: 0.92 * e(1.3, 1.75) * (1 - e(3.85, 3.98)), pull: e(1.95, 3.0) * (1 - e(3.86, 3.95)), step: t < 1.1 ? 0 : t < 1.95 ? 1 : t < 3.6 ? 2 : 3, gone: t > 3.9 };
+}
 function guide(now) {
   if (now < G.tip || G.flying || G.mode !== 'play') return; let t = '';
   if (G.touch) t = drag.on ? (G.drawn > 0.93 ? 'Lift your finger to shoot' : 'Keep pulling down') : 'Drag down to draw the bow';
-  else if (string.state === 'held') t = G.drawn > 0.93 ? 'Open your fingers to shoot' : G.drawn > 0.5 ? 'A bit further back' : 'Pull back towards you';
-  else if (string.state === 'away') t = tracker && tracker.dark ? 'It’s too dark to see your hand' : 'Hold your hand up in front of the camera';
-  else t = string.armed ? 'Curl your fingers to grab the string' : 'Open your hand first';
+  else if (string.state === 'held') t = G.drawn > 0.93 ? 'Open your hand to shoot' : G.drawn > 0.55 ? 'A bit further back' : 'Pull back towards you';
+  else if (string.state === 'away') {
+    const d = demo(now); t = tracker && tracker.dark ? 'It’s too dark to see your hand' : d.show && d.step ? ['', 'Close your hand to grab', 'Pull back', 'Open to shoot'][d.step] : 'Raise your hand to the camera at the top';
+  } else {
+    const m = G.at; t = !m ? '' : m.big > 0.46 || m.z < 0.09 ? 'A little further from the phone' : m.y > 0.86 ? 'Raise your hand a little' : m.y < 0.1 ? 'Lower your hand a little' : m.x < 0.1 || m.x > 0.9 ? 'Move your hand to the middle' : string.must ? 'Open your hand' : string.near > 0.55 ? 'Nearly. Close it a bit more' : 'Close your hand to grab the string';
+  }
   if ($('#hint').textContent !== t) $('#hint').textContent = t;
 }
 
@@ -85,10 +94,10 @@ function drawPip(f) {
   px.restore();
 }
 function onFrame(f) {
-  const cam = $('#cam'); if (f.hand) G.lefty = clamp((G.lefty ?? 0) + (f.hand.side === 'Left' ? 1 : -1), -6, 6); G.hand = f.hand ? { w: f.hand.w, left: G.lefty > 0, x: f.m.x, y: f.m.y, far: clamp((f.m.z - string.cal.near) / string.cal.travel, 0, 1) } : null; if (f.hand) G.sees = f.t;
+  const cam = $('#cam'); if (f.hand) G.lefty = clamp((G.lefty ?? 0) + (f.hand.side === 'Left' ? 1 : -1), -6, 6); G.hand = f.hand ? { w: f.hand.w, left: G.lefty > 0, x: f.m.x, y: f.m.y, far: clamp((f.m.z - 0.18) / 0.3, 0, 1) } : null; if (f.hand) { G.sees = f.t; G.at = f.m; }
   if (G.mode === 'setup' && setUp) { setUp.feed(f.m, f.t); showStep(); }
   else if (G.mode === 'play' && !G.touch) { string.feed(f.m, f.t); if (string.state === 'held') G.drawn = string.power; else if (!G.flying) G.drawn = 0; }
-  cam.classList.toggle('seen', !!f.hand); cam.classList.toggle('held', G.mode === 'play' && string.state === 'held'); drawPip(f);
+  cam.style.setProperty('--n', G.mode === 'play' && string.state === 'open' ? string.near.toFixed(2) : 0); cam.classList.toggle('seen', !!f.hand); cam.classList.toggle('held', G.mode === 'play' && string.state === 'held'); drawPip(f);
   const i = $('#stats'); if (i) i.textContent = stats();
 }
 const stats = () => !tracker || !tracker.stream ? 'The camera is off.' : `Checking your hand ${Math.round(tracker.fps)} times a second, ${Math.round(tracker.now ? tracker.now.ms : 0)} ms each, ${tracker.using.gpu ? 'graphics chip' : tracker.using.model === 'lite' ? 'quick model' : 'precise model'}.`;
@@ -124,28 +133,26 @@ function home() {
   page('home', `<h1>Handbow</h1><p class="lead">Your phone is the bow. Your hand draws the string.</p>${picker()}<button class="go" id="go">Pick up the bow</button><button class="alt" id="tch">Play by touch</button><p class="note">The camera picture never leaves your phone.</p>`);
   pickers(centre); $('#go').onclick = begin; $('#tch').onclick = byTouch;
 }
-const begin = () => camera(() => (G.cal ? play() : steps()));
+const begin = () => camera(() => play());
 function byTouch() { wake(); if (tracker) tracker.stop(); $('#cam').classList.remove('on'); G.touch = true; G.hand = null; play(); }
 
 const STEP = {
-  open: ['Show your open hand', 'Hold the phone up at arm’s length, like a bow. Spread your other hand in front of the selfie camera.'],
-  grip: ['Grab the string', 'With your hand about a hand’s length from the camera, curl your fingers as if hooking a string.'],
-  pull: ['Pull right back', 'Keep your fingers curled. Bring your hand back towards your cheek and hold it there.'],
+  grab: ['Grab the string', 'Hold the phone out like a bow. Raise your other hand to the camera at the top, then close it as if taking hold of a string. A fist, a hook or a pinch all work.'],
+  pull: ['Pull right back', 'Keep your hand closed. Bring it back towards your cheek and hold it there for a second.'],
 };
-const WHY = { nohand: 'I can’t see your hand yet.', spread: 'Spread your fingers wide.', closer: 'A bit closer to the camera.', grip: 'Keep your fingers curled.' };
 function steps() {
-  scene.collect(); G.scores = []; setUp = new SetUp((s, cal) => { sfx.tick(); buzz(1); if (s === 'loose') { G.cal = { ...cal }; store.set('cal', G.cal); string.cal = G.cal; play(true); } else drawStep(); });
+  scene.collect(); G.scores = []; setUp = new SetUp((n, cal, h) => { sfx.tick(); buzz(1); if (n === 'loose') { G.cal = cal; store.set('cal', cal); string.cal = cal; play(h); } else drawStep(); });
   G.mode = 'setup'; drawStep();
 }
 function drawStep() {
-  const n = ['open', 'grip', 'pull'].indexOf(setUp.step), s = STEP[setUp.step];
-  page('setup', `<h2>${s[0]}</h2><p>${s[1]}</p><p class="why" id="why"></p><div class="meter"><b id="fill"></b></div><button class="alt" id="quit">Step ${n + 1} of 3. Cancel</button>`); $('#quit').onclick = home;
+  const n = ['grab', 'pull'].indexOf(setUp.step), s = STEP[setUp.step];
+  page('setup', `<h2>${s[0]}</h2><p>${s[1]}</p><p class="why" id="why"></p><div class="meter"><b id="fill"></b></div><button class="alt" id="quit">Step ${n + 1} of 2. Cancel</button>`); $('#quit').onclick = home;
 }
-function showStep() { if (G.mode !== 'setup' || !$('#fill')) return; $('#fill').style.transform = `scaleX(${setUp.fill})`; const w = setUp.why ? (setUp.why === 'nohand' && tracker.dark ? 'It’s too dark to see your hand.' : WHY[setUp.why]) : ''; if ($('#why').textContent !== w) $('#why').textContent = w; }
+function showStep() { if (G.mode !== 'setup' || !$('#fill')) return; $('#fill').style.transform = `scaleX(${setUp.fill})`; const w = setUp.why ? (tracker.dark ? 'It’s too dark to see your hand.' : 'I can’t see your hand yet.') : ''; if ($('#why').textContent !== w) $('#why').textContent = w; }
 
 function play(holding) {
-  wind.round(); scene.collect(); G.scores = []; G.flying = false; G.close = false; G.drawn = 0; G.tip = 0; string.cal = G.cal || string.cal; string.feel = G.opt.feel; string.busy = false; string.drop(); string.state = 'away'; centre(); card();
-  page('play', ''); if (holding) string.hold(performance.now()); else if (wind.on && G.dist > 10 && Math.abs(Math.sin(wind.way)) > 0.42 && wind.base > 2) { const w = Math.sin(wind.way) > 0 ? 'left' : 'right'; say(`Wind from the ${w}. Aim a little ${w}.`, 3200); } else if (!G.touch) say('Point the phone at the target', 1800);
+  wind.round(); scene.collect(); G.scores = []; G.flying = false; G.close = false; G.drawn = 0; G.tip = 0; string.cal = reach(G.cal); G.began = performance.now(); G.demo0 = 0; string.feel = G.opt.feel; string.busy = false; string.drop(); string.state = 'away'; centre(); card();
+  page('play', ''); if (holding && holding.zg) string.hold(performance.now(), holding.zg, holding.top, holding.rest); else if (wind.on && (G.touch || G.shots > 2) && G.dist > 10 && Math.abs(Math.sin(wind.way)) > 0.42 && wind.base > 2) { const w = Math.sin(wind.way) > 0 ? 'left' : 'right'; say(`Wind from the ${w}. Aim a little ${w}.`, 3200); } 
 }
 function finish() {
   const s = G.scores.reduce((a, b) => a + b, 0), was = G.best[G.dist] || 0, top = s > was; if (top) { G.best[G.dist] = s; store.set('bests', G.best); }
@@ -155,7 +162,7 @@ function finish() {
 let backTo = null;
 function options(from) {
   if (from) backTo = from; const o = G.opt, pick = (k, name, list, note = '') => `<fieldset class="pick"><legend>${name}</legend><div>${list.map(([v, t]) => `<button data-k="${k}" data-v="${v}" aria-pressed="${String(o[k]) === v}">${t}</button>`).join('')}</div>${note}</fieldset>`;
-  page('page', `<h2>Options</h2>${pick('feel', 'Letting go', [['light', 'Easy'], ['normal', 'Normal'], ['firm', 'Firm']], '<small>Choose Firm if arrows go off by themselves, or Easy if they’re slow to leave.</small>')}${pick('track', 'Hand tracking', [['auto', 'Auto'], ['full', 'Precise'], ['quick', 'Quick'], ['chip', 'Graphics']], '<small id="stats"></small>')}${pick('wind', 'Wind', [['true', 'Light breeze'], ['false', 'None']])}${pick('sound', 'Sound', [['true', 'On'], ['false', 'Off']])}<button class="go" id="ok">Done</button><div class="row">${G.touch ? '' : '<button class="alt" id="cal">Set up my hand again</button>'}<button class="alt" id="hm">Home</button></div><p style="font-size:17px">Test version ${N ? N.version() : 'in a browser'}</p>`);
+  page('page', `<h2>Options</h2>${pick('feel', 'Letting go', [['light', 'Easy'], ['normal', 'Normal'], ['firm', 'Firm']], '<small>Choose Firm if arrows go off by themselves, or Easy if they’re slow to leave.</small>')}${pick('track', 'Hand tracking', [['auto', 'Auto'], ['full', 'Precise'], ['quick', 'Quick'], ['chip', 'Graphics']], '<small id="stats"></small>')}${pick('wind', 'Wind', [['true', 'Light breeze'], ['false', 'None']])}${pick('sound', 'Sound', [['true', 'On'], ['false', 'Off']])}<button class="go" id="ok">Done</button><div class="row">${G.touch ? '' : '<button class="alt" id="cal">Measure my pull</button>'}<button class="alt" id="hm">Home</button></div><p style="font-size:17px">Test version ${N ? N.version() : 'in a browser'}</p>`);
   $('#stats').textContent = stats();
   document.querySelectorAll('.pick button').forEach(b => { b.onclick = async () => { const k = b.dataset.k, v = k === 'sound' || k === 'wind' ? b.dataset.v === 'true' : b.dataset.v; if (o[k] === v) return; o[k] = v; store.set('opt', o); sound.on = o.sound; wind.on = o.wind; string.feel = o.feel; const y = $('#sheet').scrollTop; options(); $('#sheet').scrollTop = y; if (k === 'track' && tracker) await tracker.use(v); }; });
   $('#ok').onclick = () => { wake(); const f = backTo || home; f(); }; $('#hm').onclick = home; if ($('#cal')) $('#cal').onclick = () => camera(steps);
@@ -181,7 +188,8 @@ function tick(now) {
   const live = G.mode === 'play', held = live && (G.touch ? !!drag.on : string.state === 'held');
   if (held) sfx.draw(G.shown); const q = held ? Math.floor(G.shown * 4 + 0.08) : 0; if (q > step25) buzz(q === 4 ? 1 : 0); step25 = q;
   wind.step(dt, held || G.flying); dials(live); breeze(live && !G.asleep ? wind.speed / 8 : 0);
-  scene.frame({ wind, yaw: G.yaw, pitch: G.pitch, draw: held ? G.shown : 0, held, nocked: (live && !G.flying && G.scores.length < ARROWS) || G.mode === 'home', hand: live && !G.touch ? G.hand : null, close: G.close && live, hero: G.mode === 'home', bare: !live && G.mode !== 'home' && G.mode !== 'load', dt, t: now });
+  const dm = live && !G.touch ? demo(now) : { show: false, pull: 0 };
+  scene.frame({ demo: dm, near: live && !G.touch && !G.flying ? string.near : 0, ready: live && !G.flying && !held && !G.touch && G.scores.length < ARROWS, wind, yaw: G.yaw, pitch: G.pitch, draw: held ? G.shown : dm.show ? dm.pull : 0, held, nocked: (live && !G.flying && !dm.gone && G.scores.length < ARROWS) || G.mode === 'home', hand: live && !G.touch ? G.hand : null, close: G.close && live, hero: G.mode === 'home', bare: !live && G.mode !== 'home' && G.mode !== 'load', dt, t: now });
   if (live) {
     $('#bar b').style.transform = `scaleY(${G.shown})`; $('#bar').classList.toggle('full', G.shown > 0.93);
     const s = $('#sight'), o = G.flying ? 0 : held ? 0.35 + 0.65 * G.shown : 0.35; s.style.opacity = G.close ? 0 : o; s.firstElementChild.style.transform = `scale(${1.7 - G.shown * 0.95})`; guide(now);

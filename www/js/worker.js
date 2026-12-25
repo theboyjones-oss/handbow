@@ -10,7 +10,7 @@ async function make({ model, gpu }) {
     {
       baseOptions: { modelAssetBuffer: new Uint8Array(files[model].slice(0)), delegate: gpu ? 'GPU' : 'CPU' },
       runningMode: 'VIDEO', numHands: 1,
-      minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.45, minTrackingConfidence: 0.4,
+      minHandDetectionConfidence: 0.4, minHandPresenceConfidence: 0.4, minTrackingConfidence: 0.3,
     });
 }
 

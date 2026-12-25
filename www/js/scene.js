@@ -80,6 +80,14 @@ class Glove {
     for (const s of this.skins) { s.frustumCulled = false; s.castShadow = s.receiveShadow = true; this.g.add(s); }
     this.q = Array.from({ length: 21 }, () => V()); this.fresh = true; this.B = this.basis(this.bind.wrist.p, this.bind['middle-finger-phalanx-proximal'].p, this.bind['index-finger-phalanx-proximal'].p, this.bind['pinky-finger-phalanx-proximal'].p); this.pos = {}; this.hookAt = V();
   }
+  /** Made-up hand points for the ghost that shows the move: 0 is open, 1 is closed. Same shape as the tracker's. */
+  demo(c) {
+    const B = this.bind, w0 = B.wrist.p, inv = this.B.clone().transpose(), out = Array.from({ length: 21 }, () => V());   // now x is along the knuckles, y up the hand, z out of the back or palm
+    const loc = n => B[n].p.clone().sub(w0).applyMatrix4(inv), palm = Math.sign(loc('thumb-tip').z - loc('thumb-metacarpal').z) || 1, X = V(1, 0, 0);
+    for (const [f, at, names] of FING) { const P = names.map(n => loc(`${f}-${n}`)); out[at].copy(P[0]); let r = 0; const thumb = f === 'thumb'; for (let j = 0; j < 3; j++) { r += (thumb ? [0.15, 0.5, 0.6] : [0.75, 1.5, 0.95])[j] * c; const d = P[j + 1].clone().sub(P[j]); if (thumb) d.applyAxisAngle(V(0, 1, 0), -Math.sign(P[0].x || 1) * palm * r * 0.8); else d.applyAxisAngle(X, palm * r); out[at + j + 1].copy(out[at + j]).add(d); } }
+    // Fingers up, palm to the phone, seen from behind, leaning a little.
+    const side = -palm, tilt = 0.34 * side, k = V(0, 0, 1); return out.map(q => { const v = V(q.x * -side * -1, q.y, q.z * -palm); v.applyAxisAngle(k, tilt); return [-v.x, -v.y, v.z]; });
+  }
   basis(w, m, i, p) { const u = m.clone().sub(w).normalize(), l = i.clone().sub(p); l.addScaledVector(u, -l.dot(u)).normalize(); return new T.Matrix4().makeBasis(l, u, l.clone().cross(u)); }
   /** w: hand points as the selfie camera sees them, turned round so you see your own hand from behind. */
   set(w, k) {
@@ -169,8 +177,11 @@ export class Scene {
     const mat = Std({ map: bow, normalMap: bowN, roughnessMap: bowR, metalnessMap: bowR, metalness: 1, roughness: 1, normalScale: new T.Vector2(0.55, 0.55) }); this.wood = new T.Mesh(morph(-1, 1, 190, 26, bowSize), mat); this.wood.frustumCulled = false; this.wood.castShadow = this.wood.receiveShadow = true; b.add(this.wood);
     const gl = [lea, leaN, leaR].map(t => { const q = t.clone(); q.repeat.set(1, 6); return q; }), grip = new T.Mesh(loft(-0.187, -0.028, 90, 30, gripSize, 0), Std({ map: gl[0], normalMap: gl[1], roughnessMap: gl[2], color: 0xa05a3c, roughness: 0.9 })); grip.castShadow = grip.receiveShadow = true; b.add(grip);
     const cc = document.createElement('canvas'); cc.width = cc.height = 32; const g = cc.getContext('2d'); g.fillStyle = '#efe4c8'; g.fillRect(0, 0, 32, 32); g.strokeStyle = '#8a7a58'; g.lineWidth = 7; for (const o of [-32, 0, 32]) { g.beginPath(); g.moveTo(o - 4, 36); g.lineTo(o + 36, -4); g.stroke(); } const cord = new T.CanvasTexture(cc); cord.colorSpace = T.SRGBColorSpace; cord.wrapS = cord.wrapT = T.RepeatWrapping; cord.repeat.set(1, 70);
-    const cm = Std({ map: cord, roughness: 0.6 }); this.cords = [0, 1].map(() => { const m = new T.Mesh(new T.CylinderGeometry(0.0014, 0.0014, 1, 8), cm); m.castShadow = true; m.frustumCulled = false; b.add(m); return m; });
+    const cm = this.cordMat = Std({ map: cord, roughness: 0.6, emissive: 0xffb52e, emissiveIntensity: 0 }); this.cords = [0, 1].map(() => { const m = new T.Mesh(new T.CylinderGeometry(0.0014, 0.0014, 1, 8), cm); m.castShadow = true; m.frustumCulled = false; b.add(m); return m; });
     const sv = Std({ color: 0x6d1218, roughness: 0.55 }), brass = Std({ color: 0xd8a64a, metalness: 1, roughness: 0.28 }); this.serve = [0, 1].map(() => { const m = new T.Mesh(new T.CylinderGeometry(0.0021, 0.0021, 0.05, 8), sv); b.add(m); return m; }); this.bead = new T.Mesh(new T.TorusGeometry(0.0024, 0.0012, 6, 12), brass); this.bead.rotation.x = Math.PI / 2; b.add(this.bead);
+    // The string lights up as your hand closes on it.
+    const hc = document.createElement('canvas'); hc.width = hc.height = 128; const hg = hc.getContext('2d'), gr = hg.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(255,236,180,1)'); gr.addColorStop(0.22, 'rgba(255,190,70,.62)'); gr.addColorStop(1, 'rgba(255,160,30,0)'); hg.fillStyle = gr; hg.fillRect(0, 0, 128, 128);
+    this.halo = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(hc), blending: T.AdditiveBlending, transparent: true, depthTest: false, depthWrite: false, toneMapped: false })); this.halo.renderOrder = 5; b.add(this.halo); this.snap = 0; this.nearness = 0;
     this.arrow = makeArrow(); b.add(this.arrow); this.arrow.visible = false; b.rotation.z = -0.36; b.position.set(0, -0.075, -0.86);
   }
 
@@ -192,12 +203,21 @@ export class Scene {
     this.cords.forEach((m, i) => { const e = V(0, (i ? -1 : 1) * tip[i][0], tip[i][1] + 0.005), v = nock.clone().sub(e), len = v.length(), u = v.clone().divideScalar(len), q = new T.Quaternion().setFromUnitVectors(V(0, 1, 0), u); m.position.copy(e).addScaledVector(v, 0.5); m.quaternion.copy(q); m.scale.y = len; const z = this.serve[i]; z.position.copy(nock).addScaledVector(u, -0.025); z.quaternion.copy(q); }); this.bead.position.copy(nock).add(V(0, 0.0065, 0));
     this.arrow.visible = s.nocked; this.arrow.position.set(-0.001, 0.012, nock.z);
 
-    // Your hand: loose in the air, or closed on the string.
-    if (s.hand) { this.side = s.hand.left ? 0 : 1; const gl = this.gloves[this.side]; if (this.last !== gl) { if (this.last) { this.last.g.visible = false; } gl.fresh = true; this.last = gl; } gl.set(s.hand.w, k(30)); }
-    this.fade += ((s.hand ? 1 : 0) - this.fade) * k(12); const gl = this.last;
+    // The string answers your hand: a soft pulse when it is waiting, brighter as you close, a flash when you have it.
+    this.nearness += ((s.held ? 0 : s.near || 0) - this.nearness) * k(14); if (s.held && !this.was) this.snap = 1; this.was = s.held; this.snap *= Math.exp(-5 * dt); const N1 = this.nearness, wait = s.ready ? 0.16 + 0.08 * Math.sin(T1 * 4) : 0, lit = Math.max(wait, N1);
+    this.halo.position.copy(nock); this.halo.material.opacity = clamp(lit * 0.85 + this.snap, 0, 1); this.halo.scale.setScalar(0.10 + 0.12 * N1 + 0.34 * (this.snap > 0.01 ? 1 - this.snap : 0)); this.halo.visible = this.halo.material.opacity > 0.01; this.cordMat.emissiveIntensity = lit * 0.9 + this.snap * 1.4 + (s.held ? 0.12 : 0);
+
+    // Your hand, or a ghost showing the move while yours is out of sight.
+    const ghost = !s.hand && s.demo && s.demo.show; this.haunt = (this.haunt || 0) + ((ghost ? 1 : 0) - (this.haunt || 0)) * k(9); this.fade += ((s.hand || ghost ? 1 : 0) - this.fade) * k(12);
+    if (s.hand || ghost) { const gl = this.gloves[s.hand ? (s.hand.left ? 0 : 1) : 1]; if (this.last !== gl) { if (this.last) this.last.g.visible = false; gl.fresh = true; this.last = gl; } gl.set(s.hand ? s.hand.w : gl.demo(s.demo.closed), k(ghost ? 60 : 30)); }
+    const gl = this.last;
     if (gl) {
-      const G = gl.g, sc = 0.47; G.visible = this.fade > 0.04; G.scale.setScalar(sc * (0.86 + 0.14 * this.fade)); if (!s.hand && this.fade < 0.05) gl.fresh = true;
-      if (s.hand) { const n = b.localToWorld(nock.clone()).sub(gl.hookAt.clone().multiplyScalar(sc)); this.free.lerp(V((0.5 - s.hand.x) * 0.3, -0.13 + (0.5 - s.hand.y) * 0.2, lerp(-0.62, -0.38, s.hand.far)), k(20)); G.position.lerpVectors(this.free, n, this.held); } else G.position.y -= dt * 0.5;
+      const G = gl.g, sc = 0.47, see = s.hand ? 0 : this.haunt; for (const q of gl.skins) { const m = q.material; const o = see > 0.02 ? 0.62 : 1; if (m.transparent !== o < 1) { m.transparent = o < 1; m.needsUpdate = true; } m.opacity = o * (o < 1 ? Math.min(1, this.fade * 1.1) : 1); m.emissive.setHex(0xcfe6ff); m.emissiveIntensity = o < 1 ? 0.22 : 0; }
+      G.visible = this.fade > 0.04; G.scale.setScalar(sc * (0.86 + 0.14 * this.fade)); if (!s.hand && !ghost && this.fade < 0.05) gl.fresh = true;
+      const n = b.localToWorld(nock.clone()).sub(gl.hookAt.clone().multiplyScalar(sc));
+      // Wherever your hand is in view, the glove hovers by the string, and is drawn in as it closes.
+      if (s.hand) { this.off = (this.off || V()).lerp(V((0.5 - s.hand.x) * 0.24, (0.5 - s.hand.y) * 0.15 - 0.012, 0.05 + 0.10 * s.hand.far).multiplyScalar(1 - 0.8 * N1), k(18)); G.position.copy(n).addScaledVector(this.off, 1 - this.held); }
+      else if (ghost) { G.position.copy(n).add(V(0.02, -0.03, 0.09).multiplyScalar(1 - s.demo.closed)); } else G.position.y -= dt * 0.35;
     }
     this.r.clearDepth(); this.r.render(this.near, this.eye);
   }
