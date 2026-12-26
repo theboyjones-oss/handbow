@@ -1,14 +1,19 @@
 // The range is a set of path-traced pictures wrapped around the archer. The bow, arrows, glove,
 // pennants, leaves and dust are live 3D, lit by the same sky so they sit in the picture.
 import * as T from 'three';
+import { where } from './mover.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 export const FACE = 0.61, TY = 1.35, EYE = 1.6;
 /** The three ranges. gain: how far the view turns with the phone. full: the zoom at full draw. drift: metres an 8 mph crosswind moves a fully drawn arrow. pic: where the target picture sits, in degrees. */
-export const RANGES = { 10: { gain: 0.6, full: 32, drift: 0.045, pic: [-7, 16, -11, 7.2] }, 25: { gain: 0.45, full: 21, drift: 0.13, pic: [-3.2, 10, -4.6, 3] }, 50: { gain: 0.32, full: 13, drift: 0.25, pic: [-1.8, 6, -2.4, 1.6] } };
+export const RANGES = { 10: { gain: 0.6, full: 32, drift: 0.045, pic: [-7, 16, -11, 7.2] }, 25: { gain: 0.45, full: 21, drift: 0.13, pic: [-3.2, 10, -4.6, 3] }, 50: { gain: 0.32, full: 13, drift: 0.25, pic: [-1.8, 6, -2.4, 1.6] },
+  move: { m: 25, gain: 0.45, full: 26, drift: 0.13, breeze: 4 } };
+/** How far away each round's target stands. */
+export const metres = k => RANGES[k].m || +k;
 /** Straight at the gold from eye height. */
-export const level = d => Math.atan2(TY - EYE, d);
+export const level = k => Math.atan2(TY - EYE, metres(k));
+const CART = [-2.75, 2.75, -3.6, 2.85], RAIL = [-9, 9, -4.7, -2.4], CAST = [-3.4, 15.6, -4.6, -1.2];
 const V = (x, y, z) => new T.Vector3(x, y, z), lerp = (a, b, k) => a + (b - a) * k, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const ease = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const SUN = V(-0.887, 0.292, 0.358), RAD = Math.PI / 180, ART = 'art/';
@@ -123,6 +128,11 @@ function wrap(map, mask, l0, l1, a0, a1, R, soft) {
   const m = new T.Mesh(g, new T.ShaderMaterial({ uniforms: u, vertexShader: WRAP.vertexShader, fragmentShader: WRAP.fragmentShader.replace('*SC', `*vec2(${sc})`), side: T.DoubleSide, depthWrite: false, depthTest: false, ...(soft ? { blending: T.CustomBlending, blendSrc: T.SrcAlphaFactor, blendDst: T.OneMinusSrcAlphaFactor } : {}) })); m.frustumCulled = false; m.position.y = EYE; m.renderOrder = soft ? -9 : -10; return m;
 }
 
+/** A picture with clear parts, held at its place on the range. */
+function cutout(map, box, order) {
+  const m = wrap(map, null, ...box, 170, false); m.material = new T.ShaderMaterial({ uniforms: { map: { value: map } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform sampler2D map;varying vec2 u;void main(){gl_FragColor=texture2D(map,u);}', side: T.DoubleSide, depthWrite: false, depthTest: false, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor }); m.renderOrder = order; m.visible = false; return m;
+}
+
 export class Scene {
   constructor(canvas) {
     const r = this.r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); r.autoClear = false; r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 0.82; r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap; r.setClearColor(0x1a2119, 1);
@@ -130,22 +140,25 @@ export class Scene {
     this.world = new T.Scene(); this.cam = new T.PerspectiveCamera(44, 1, 0.1, 400); this.cam.rotation.order = 'YXZ'; this.cam.position.set(0, EYE, 0);
     this.near = new T.Scene(); this.eye = new T.PerspectiveCamera(56, 1, 0.02, 5);
     this.shut = new T.PerspectiveCamera(33, 1, 0.1, 200); this.shut.rotation.order = 'YXZ'; this.shut.position.set(1.15, 1.95, -14.5); this.shut.rotation.set(-0.1, 0.318, 0);
-    this.arrows = []; this.draw = 0; this.kick = 0; this.sway = V(); this.held = 0; this.free = V(0, -0.3, -0.4); this.fade = 0; this.jolt = 0; this.push = 0; this.ok = false; this.carry = 0; this.wind = { x: 0, z: 0, speed: 0 }; this.D = 25; this.size();
+    this.arrows = []; this.draw = 0; this.kick = 0; this.sway = V(); this.held = 0; this.free = V(0, -0.3, -0.4); this.fade = 0; this.jolt = 0; this.push = 0; this.ok = false; this.K = 25; this.tx = this.was = this.tv = 0; this.carry = 0; this.wind = { x: 0, z: 0, speed: 0 }; this.D = 25; this.size();
     this.ready = this.build();
   }
 
   async build() {
-    const [p10, p25, p50, base, inset, bm, im, close, env, lt, rt, bow, bowN, bowR, lea, leaN, leaR, fea, ban] = await Promise.all([tex('target_10'), tex('target_25'), tex('target_50'), tex('range'), tex('range_near'), tex('range_m'), tex('range_near_m'), tex('close'), get(new HDRLoader(), 'sky.hdr'), get(new GLTFLoader(), 'glove_left.glb'), get(new GLTFLoader(), 'glove_right.glb'), tex('bow', { col: true }), tex('bow_n'), tex('bow_r'), tex('leather', { col: true, rep: 6 }), tex('leather_n', { rep: 6 }), tex('leather_r', { rep: 6 }), tex('feather', { col: true }), tex('banner', { col: true })]);
+    const [mc, mr, mw, ms, p10, p25, p50, base, inset, bm, im, close, env, lt, rt, bow, bowN, bowR, lea, leaN, leaR, fea, ban] = await Promise.all([tex('mover_cart'), tex('mover_rail'), tex('mover_wheel'), tex('mover_shadow'), tex('target_10'), tex('target_25'), tex('target_50'), tex('range'), tex('range_near'), tex('range_m'), tex('range_near_m'), tex('close'), get(new HDRLoader(), 'sky.hdr'), get(new GLTFLoader(), 'glove_left.glb'), get(new GLTFLoader(), 'glove_right.glb'), tex('bow', { col: true }), tex('bow_n'), tex('bow_r'), tex('leather', { col: true, rep: 6 }), tex('leather_n', { rep: 6 }), tex('leather_r', { rep: 6 }), tex('feather', { col: true }), tex('banner', { col: true })]);
     env.mapping = T.EquirectangularReflectionMapping; const pm = new T.PMREMGenerator(this.r), e = pm.fromEquirectangular(env).texture; pm.dispose(); env.dispose(); this.world.environment = this.near.environment = e; this.near.environmentIntensity = 1.05; this.world.environmentIntensity = 1.7;
-    arrowKit = arrowParts(fea); this.buildWorld(base, inset, bm, im, close, ban, { 10: p10, 25: p25, 50: p50 }); this.buildBow(bow, bowN, bowR, lea, leaN, leaR);
+    arrowKit = arrowParts(fea); this.buildWorld(base, inset, bm, im, close, ban, { 10: p10, 25: p25, 50: p50 }, [mc, mr, mw, ms]); this.buildBow(bow, bowN, bowR, lea, leaN, leaR);
     const leather = Std({ map: lea, normalMap: leaN, roughnessMap: leaR, normalScale: new T.Vector2(0.75, 0.75), vertexColors: true, roughness: 1 }), wool = Std({ vertexColors: true, ...cloth() }), thread = Std({ vertexColors: true, roughness: 0.7 });
     this.gloves = [lt, rt].map(g => { const q = new Glove(g); q.skins.forEach(s => { s.material = { leather, wool, thread }[s.material.name.replace(/\..*/, '')] || leather; }); this.near.add(q.g); q.g.visible = false; return q; });
-    this.gloves.forEach(g => { g.g.visible = true; }); for (const m of [p10, p25, p50, base, inset, bm, im, close]) this.r.initTexture(m); this.r.compile(this.world, this.cam); this.r.compile(this.near, this.eye); this.gloves.forEach(g => { g.g.visible = false; }); this.ok = true; this.setRange(this.D);
+    this.gloves.forEach(g => { g.g.visible = true; }); for (const m of [mc, mr, mw, ms, p10, p25, p50, base, inset, bm, im, close]) this.r.initTexture(m); this.r.compile(this.world, this.cam); this.r.compile(this.near, this.eye); this.gloves.forEach(g => { g.g.visible = false; }); this.ok = true; this.setRange(this.K);
   }
 
-  buildWorld(base, inset, bm, im, close, ban, pics) {
+  buildWorld(base, inset, bm, im, close, ban, pics, [mc, mr, mw, ms]) {
     const w = this.world; this.wraps = [wrap(base, bm, -39, 39, -37, 41, 200, false), wrap(inset, im, -16, 16, -21, 19, 190, true)]; const still = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); still.needsUpdate = true; this.pics = {};
-    for (const [d, r] of Object.entries(RANGES)) { const m = wrap(pics[d], still, ...r.pic, 180, true); m.renderOrder = -8; m.visible = false; this.pics[d] = m; this.wraps.push(m); } this.wraps.forEach(m => w.add(m));
+    for (const [d, r] of Object.entries(RANGES)) { if (!r.pic) continue; const m = wrap(pics[d], still, ...r.pic, 180, true); m.renderOrder = -8; m.visible = false; this.pics[d] = m; this.wraps.push(m); } this.wraps.forEach(m => w.add(m));
+    this.rail = cutout(mr, RAIL, -7); this.cast = cutout(ms, CAST, -6.5); this.cart = cutout(mc, CART, -6); w.add(this.rail, this.cast, this.cart);
+    const wg = new T.PlaneGeometry(0.34, 0.34); this.wheels = [-0.70, 0.70].map(x => { const q = new T.Mesh(wg, this.cart.material.clone()); q.material.uniforms.map.value = mw; q.renderOrder = -5.5; q.visible = false; q.userData.x = x; w.add(q); return q; });
+    this.mount = new T.Group(); w.add(this.mount); // arrows that hit ride along with the target
     const sun = new T.DirectionalLight(0xffc489, 5.2); sun.position.copy(SUN); w.add(sun);
     const D = 60, h = 2 * D * Math.tan(17 * RAD); this.plate = new T.Mesh(new T.PlaneGeometry(h * 0.62, h), new T.ShaderMaterial({ uniforms: { map: { value: close } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform sampler2D map;varying vec2 u;void main(){gl_FragColor=vec4(texture2D(map,u).rgb,1.);}', depthWrite: false, depthTest: false }));
     this.plate.quaternion.copy(this.shut.quaternion); this.plate.renderOrder = -10; this.plate.visible = false; w.add(this.plate);
@@ -165,8 +178,13 @@ export class Scene {
     this.nb = 44; this.bits = new T.InstancedMesh(new T.BoxGeometry(0.0022, 0.0022, 1), Std({ color: 0xffffff, roughness: 0.8 }), this.nb); this.bits.frustumCulled = false; this.bits.visible = false; this.bp = Array.from({ length: this.nb }, () => ({ p: V(), v: V(), r: V(), l: 0 })); this.bits.setColorAt(0, C); w.add(this.bits); this.bt = 9;
   }
   /** Puts the target at 10, 25 or 50 metres. */
-  setRange(d) {
-    this.D = d; this.collect(); if (!this.plug) return; this.plug.position.set(0, TY, -d); this.shut.position.set(1.15, 1.95, 3.5 - d); this.shut.rotation.set(-0.1, 0.318, 0); this.shut.updateMatrixWorld(); this.plate.position.set(0, 0, -60).applyMatrix4(this.shut.matrixWorld);
+  setRange(k) {
+    this.K = k; this.D = metres(k); this.moving = !!RANGES[k].m; this.tx = this.was = 0; this.tv = 0; this.collect(); if (!this.plug) return; this.place();
+  }
+  /** Moves everything that belongs to the target to where it is now. */
+  place() {
+    const d = this.D, x = this.tx; this.plug.position.set(x, TY, -d); this.mount.position.x = x; this.shut.position.set(1.15 + x, 1.95, 3.5 - d); this.shut.rotation.set(-0.1, 0.318, 0); this.shut.updateMatrixWorld(); this.plate.position.set(0, 0, -60).applyMatrix4(this.shut.matrixWorld);
+    if (this.moving) { const a = -Math.atan2(x, d); this.cart.rotation.y = this.cast.rotation.y = a; for (const w of this.wheels) { w.position.set(x + w.userData.x, 0.27, -d); w.rotation.z = -(x + w.userData.x) / 0.155; } }
   }
   burst(at, dir, straw) { const C = new T.Color(); this.bits.visible = true; this.bt = 0; this.bp.forEach((b, i) => { b.p.copy(at); b.v.set((Math.random() - 0.5) * 2.6, Math.random() * 2.2 - 0.4, 0.8 + Math.random() * 2.4); if (!straw) b.v.y = 1 + Math.random() * 2.4; b.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); b.l = straw ? 0.018 + Math.random() * 0.055 : 0.01 + Math.random() * 0.03; this.bits.setColorAt(i, straw ? C.setHSL(0.11, 0.6, 0.45 + Math.random() * 0.25) : C.setHSL(0.2 + Math.random() * 0.08, 0.5, 0.16 + Math.random() * 0.12)); }); this.bits.instanceColor.needsUpdate = true; }
 
@@ -193,9 +211,10 @@ export class Scene {
     if (!this.ok) { this.r.clear(); return; } const { dt } = s, W = (this.wind = s.wind), k = c => 1 - Math.exp(-c * dt), T1 = s.t / 1000;
     this.draw += (s.draw - this.draw) * k(s.held ? 26 : 60); this.held += ((s.held ? 1 : 0) - this.held) * k(18); this.kick *= Math.exp(-9 * dt); this.jolt *= Math.exp(-7 * dt); const buzz = this.kick * Math.sin(s.t * 0.09) * 0.02, d = this.draw, b = this.bow;
     this.carry += dt * (0.12 + W.x * 0.16); for (const m of this.wraps) { const u = m.material.uniforms; u.t.value = T1; u.blow.value = W.speed / 8; u.carry.value = this.carry; m.visible = !s.close; } this.plate.visible = s.close; for (const o of [...this.flags, this.leaves, this.dust]) o.visible = !s.close;
-    for (const d in this.pics) this.pics[d].visible = !s.close && +d === this.D; if (s.close) { this.push += dt; const c = this.shut; c.fov = (this.wide ? 21 : 33.5) - 2.4 * (1 - Math.exp(-this.push * 1.5)); c.rotation.set(-0.1 + this.jolt * Math.sin(s.t * 0.07) * 0.004, 0.318 + this.jolt * Math.sin(s.t * 0.083) * 0.004, 0); c.updateProjectionMatrix(); } else this.push = 0;
+    if (this.moving) { const q = where(s.roll || 0); this.was = this.tx; this.tx = q.x; this.tv = q.v; this.place(); } else this.was = this.tx;
+    for (const d in this.pics) this.pics[d].visible = !s.close && d === String(this.K); for (const o of [this.rail, this.cast, this.cart, ...this.wheels]) o.visible = this.moving && !s.close; if (s.close) { this.push += dt; const c = this.shut; c.fov = (this.wide ? 21 : 33.5) - 2.4 * (1 - Math.exp(-this.push * 1.5)); c.rotation.set(-0.1 + this.jolt * Math.sin(s.t * 0.07) * 0.004, 0.318 + this.jolt * Math.sin(s.t * 0.083) * 0.004, 0); c.updateProjectionMatrix(); } else this.push = 0;
     this.live(dt, T1); this.stepArrows(dt); for (const o of this.arrows) { const f = s.close ? 1.45 : (o.live ? 1.7 : 2) * Math.max(1, this.D / 18); o.a.userData.fat.scale.set(f, f, 1); if (o.dark) o.dark.visible = s.close; }
-    const c = this.cam; c.rotation.set(s.pitch + this.kick * Math.sin(s.t * 0.05) * 0.0035, s.yaw + this.kick * Math.sin(s.t * 0.061) * 0.0035, 0); const fov = lerp(46, RANGES[this.D].full, ease(0, 1, d)) + (s.hero ? 4 : 0); c.fov = this.wide ? fov * 0.62 : fov; c.updateProjectionMatrix();
+    const c = this.cam; c.rotation.set(s.pitch + this.kick * Math.sin(s.t * 0.05) * 0.0035, s.yaw + this.kick * Math.sin(s.t * 0.061) * 0.0035, 0); const fov = lerp(46, RANGES[this.K].full, ease(0, 1, d)) + (s.hero ? 4 : 0); c.fov = this.wide ? fov * 0.62 : fov; c.updateProjectionMatrix();
     this.r.clear(); this.r.render(this.world, s.close ? this.shut : c); if (s.close || s.bare) return;
 
     // The bow.
@@ -243,22 +262,22 @@ export class Scene {
     let p = pitch; for (let i = 0; i < 7; i++) { const t = (D / Math.cos(p) - 0.9 - L) / 58, y = EYE + D * Math.tan(p) - 0.5 * 9.81 * t * t - L * Math.sin(Math.atan(9.81 * t / 58)); p += Math.atan2(want - y, D); }
     const a = makeArrow(); a.position.set(0, EYE, 0); const vel = V(-Math.sin(yaw) * Math.cos(p), Math.sin(p), -Math.cos(yaw) * Math.cos(p)).multiplyScalar(v);
     a.position.addScaledVector(vel, 0.9 / v); this.world.add(a);
-    const T0 = (D - 0.9 - L) / 58, k = 2 * RANGES[D].drift / (T0 * T0) / 8; // the breeze is a steady gentle push for the whole flight
+    const T0 = (D - 0.9 - L) / 58, k = 2 * RANGES[this.K].drift / (T0 * T0) / 8; // the breeze is a steady gentle push for the whole flight
     this.arrows.push({ a, vel, done, live: true, shake: 0, ax: this.wind.x * k, az: this.wind.z * k, air: 0 }); return a;
   }
   stepArrows(dt) {
     const DIST = this.D;
     for (const o of this.arrows) {
       const B = o.a.userData.body; if (!o.live) { if (o.shake > 0.004) { o.shake *= Math.exp(-3.6 * dt); o.age += dt; B.rotation.x = Math.sin(o.age * 95) * o.shake * 0.055; B.rotation.y = Math.sin(o.age * 81 + 1) * o.shake * 0.03; } continue; }
-      const left = Math.min(dt, 0.05), n = 4;
+      const left = dt, n = 8;
       for (let i = 0; i < n && o.live; i++) {
         const h = left / n, p = o.a.position, z0 = p.z, y0 = p.y, x0 = p.x; p.addScaledVector(o.vel, h); p.y -= 0.5 * 9.81 * h * h; p.x += 0.5 * o.ax * h * h; p.z += 0.5 * o.az * h * h; o.vel.y -= 9.81 * h; o.vel.x += o.ax * h; o.vel.z += o.az * h; o.air += h;
         const dir = o.vel.clone().normalize(), hz = p.z + dir.z * L, hz0 = z0 + dir.z * L;
         if (hz <= -DIST && hz0 > -DIST) {
-          const u = (hz0 + DIST) / (hz0 - hz), x = lerp(x0, p.x, u) + dir.x * L, y = lerp(y0, p.y, u) + dir.y * L, r = Math.hypot(x, y - TY);
-          if (r < 0.7) { p.set(x, y, -DIST).addScaledVector(dir, 0.1 - L); this.stick(o, dir); this.shadow(o, x, y); this.jolt = 1; this.burst(V(x, y, -DIST + 0.02), dir, true); o.done({ hit: true, x, y: y - TY, r, blown: 0.5 * o.ax * o.air * o.air, score: r <= FACE ? Math.max(1, 10 - Math.floor(r / FACE * 10)) : 0 }); break; }
+          const u = (hz0 + DIST) / (hz0 - hz), x = lerp(x0, p.x, u) + dir.x * L, y = lerp(y0, p.y, u) + dir.y * L, tx = lerp(this.was, this.tx, (i + u) / n), hx = x - tx, r = Math.hypot(hx, y - TY);
+          o.off = hx; if (r < 0.7) { p.set(hx, y, -DIST).addScaledVector(dir, 0.1 - L); this.mount.add(o.a); this.stick(o, dir); this.shadow(o, hx, y); this.jolt = 1; this.burst(V(x, y, -DIST + 0.02), dir, true); o.done({ hit: true, x: hx, y: y - TY, r, tv: this.tv, blown: 0.5 * o.ax * o.air * o.air, score: r <= FACE ? Math.max(1, 10 - Math.floor(r / FACE * 10)) : 0 }); break; }
         }
-        if (p.y + dir.y * L < 0.02) { p.y = 0.02 - dir.y * (L - 0.12); this.stick(o, dir); this.burst(p.clone().addScaledVector(dir, L - 0.1), dir, false); o.done({ hit: false, z: p.z, score: 0 }); } else if (p.z < -DIST - 28) { o.live = false; o.a.visible = false; o.done({ hit: false, z: p.z, score: 0 }); }
+        if (p.y + dir.y * L < 0.02) { p.y = 0.02 - dir.y * (L - 0.12); this.stick(o, dir); this.burst(p.clone().addScaledVector(dir, L - 0.1), dir, false); o.done({ hit: false, z: p.z, off: o.off, tv: this.tv, score: 0 }); } else if (p.z < -DIST - 28) { o.live = false; o.a.visible = false; o.done({ hit: false, z: p.z, off: o.off, tv: this.tv, score: 0 }); }
       }
       if (o.live) this.aimAlong(o.a, o.vel);
     }
@@ -266,9 +285,9 @@ export class Scene {
   /** The low sun throws each arrow's shadow a long way across the paper. */
   shadow(o, x, y) {
     const dx = -SUN.x / SUN.z, dy = -SUN.y / SUN.z, n = Math.hypot(dx, dy), ux = dx / n, uy = dy / n, py = y - TY, b = x * ux + py * uy, q = b * b - (x * x + py * py - 0.605 * 0.605), len = Math.min(0.64 * n, q > 0 ? -b + Math.sqrt(q) : 0); if (len < 0.02) return;
-    const m = new T.Mesh(new T.PlaneGeometry(len, 0.0085), this.shade); m.position.set(x + ux * len / 2, y + uy * len / 2, -this.D + 0.012); m.rotation.z = Math.atan2(uy, ux); this.world.add(m); o.dark = m;
+    const m = new T.Mesh(new T.PlaneGeometry(len, 0.0085), this.shade); m.position.set(x + ux * len / 2, y + uy * len / 2, -this.D + 0.012); m.rotation.z = Math.atan2(uy, ux); this.mount.add(m); o.dark = m;
   }
   stick(o, dir) { o.live = false; o.shake = 1; o.age = 0; this.aimAlong(o.a, dir); }
   aimAlong(a, v) { a.rotation.order = 'YXZ'; const n = v.clone().normalize(); a.rotation.set(Math.asin(n.y), Math.atan2(-n.x, -n.z), 0); }
-  collect() { for (const o of this.arrows) { this.world.remove(o.a); if (o.dark) { this.world.remove(o.dark); o.dark.geometry.dispose(); } } this.arrows = []; }
+  collect() { for (const o of this.arrows) { o.a.removeFromParent(); if (o.dark) { o.dark.removeFromParent(); o.dark.geometry.dispose(); } } this.arrows = []; }
 }

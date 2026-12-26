@@ -34,5 +34,6 @@ export const sfx = {
   hit() { if (ok()) { tone(150, 48, 0.8, 0.16); hiss(700, 0.8, 0.7, 0.09, 'lowpass'); } },
   miss() { if (ok()) { tone(85, 40, 0.35, 0.18); hiss(350, 0.7, 0.35, 0.16, 'lowpass'); } },
   score(n) { if (ok()) [0, 4, 7].slice(0, n > 8 ? 3 : n > 5 ? 2 : 1).forEach((s, i) => setTimeout(() => ok() && tone(523 * 2 ** (s / 12), 523 * 2 ** (s / 12), 0.13, 0.4, 'triangle'), 90 * i)); },
+  clunk() { if (ok()) { tone(140, 85, 0.10, 0.09, 'triangle'); hiss(420, 2, 0.10, 0.06); } },
   tick() { if (ok()) tone(880, 880, 0.08, 0.08, 'triangle'); },
 };

@@ -1,4 +1,5 @@
-import { Scene, RANGES, level } from './scene.js';
+import { Scene, RANGES, level, metres } from './scene.js';
+import { where } from './mover.js';
 import { Tracker } from './tracker.js';
 import { StringHand, SetUp, reach } from './hand.js';
 import { Wind } from './wind.js';
@@ -9,7 +10,7 @@ const store = {
   get(k, d) { try { const v = N ? N.load(k) : localStorage.getItem('hb_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { const s = JSON.stringify(v); N ? N.save(k, s) : localStorage.setItem('hb_' + k, s); } catch { /* private mode */ } },
 };
-const G = { mode: 'home', touch: false, scores: [], best: store.get('bests', {}), dist: RANGES[store.get('dist', 10)] ? store.get('dist', 10) : 10, cal: store.get('cal', null), opt: { track: 'auto', feel: 'normal', sound: true, wind: true, ...store.get('opt', {}) }, yaw: 0, pitch: 0, zero: null, aims: [], shown: 0, close: false, flying: false, hand: null, sees: 0, tip: 0, drawn: 0, grabs: 0, shots: store.get('shots', 0), at: null };
+const G = { mode: 'home', touch: false, scores: [], best: store.get('bests', {}), dist: RANGES[store.get('dist', 10)] ? store.get('dist', 10) : 10, cal: store.get('cal', null), opt: { track: 'auto', feel: 'normal', sound: true, wind: true, ...store.get('opt', {}) }, yaw: 0, pitch: 0, zero: null, aims: [], shown: 0, close: false, flying: false, hand: null, sees: 0, tip: 0, drawn: 0, grabs: 0, roll: 0, shots: store.get('shots', 0), at: null };
 sound.on = G.opt.sound; const wind = new Wind(); wind.on = G.opt.wind;
 const buzz = k => { if (N) N.haptic(k); else if (navigator.vibrate) navigator.vibrate(k === 2 ? 35 : 12); };
 const flat = () => level(G.dist), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -33,15 +34,23 @@ function aim(dt, now) {
   if (d) { if (!G.zero) G.zero = d; y = wrap(d.yaw - G.zero.yaw) * RANGES[G.dist].gain; p = (d.pitch - G.zero.pitch) * RANGES[G.dist].gain; }
   y = clamp(y, -0.5, 0.5); p = clamp(p, -0.2, 0.3) + flat(); const k = 1 - Math.exp(-dt * 22);
   G.yaw += (y - G.yaw) * k; G.pitch += (p - G.pitch) * k;
-  G.aims.push({ t: now, y: G.yaw, p: G.pitch }); while (now - G.aims[0].t > 1200) G.aims.shift();
+  G.aims.push({ t: now, y: G.yaw, p: G.pitch, m: bearing() }); while (now - G.aims[0].t > 1200) G.aims.shift();
 }
 /** Where the bow pointed just before the fingers opened, so the jolt of letting go is not counted. */
-function aimAt(t) { const w = G.aims.filter(a => a.t <= t - 20 && a.t >= t - 150); if (!w.length) return { y: G.yaw, p: G.pitch }; return { y: w.reduce((s, a) => s + a.y, 0) / w.length, p: w.reduce((s, a) => s + a.p, 0) / w.length }; }
+function aimAt(t) {
+  const w = G.aims.filter(a => a.t <= t - 20 && a.t >= t - 150), use = w.length ? w : G.aims.filter(a => a.t <= t).slice(-1); if (!use.length) return { y: G.yaw, p: G.pitch, m: bearing() };
+  const mean = k => use.reduce((s, a) => s + a[k], 0) / use.length; return { y: mean('y'), p: mean('p'), m: mean('m') };
+}
+/** The direction of a rolling target as last drawn. Always 0 for one that stands still. */
+const bearing = () => (RANGES[G.dist].m && scene ? -Math.atan2(scene.tx, scene.D) : 0);
 
 /* ---------- one shot ---------- */
 const string = new StringHand(G.cal, {
   grab() { sfx.grab(); buzz(2); G.grabs++; if (Math.abs(G.yaw) > 0.15 || Math.abs(G.pitch - flat()) > 0.15) { centre(); say('Aim centred on the target', 1500); } },
-  shoot({ power, at }) { const a = aimAt(at); loose(power, a.y, a.p); },
+  shoot({ power, at }) {
+    // The aim is read from just before the fingers opened, and a rolling target has moved on since. Carry the aim along with it.
+    const a = aimAt(at); loose(power, a.y + bearing() - a.m, a.p);
+  },
   slack(why) { G.drawn = 0; say(why === 'lost' ? 'Lost sight of your hand. Raise it to the camera again.' : 'Pull back further, then open your hand.', 2200); },
   learn(cal) { G.cal = cal; store.set('cal', cal); },
 }, G.opt.feel);
@@ -54,13 +63,14 @@ function loose(power, yaw, pitch) {
     if (n !== G.scores.length) return; G.scores.push(r.score); G.last = { ...r, power }; card();
     r.hit ? sfx.hit() : sfx.miss(); if (r.score) { buzz(1); setTimeout(() => sfx.score(r.score), 160); }
     if (r.hit) setTimeout(() => { if (n === G.scores.length - 1 && G.flying) G.close = true; }, 90);
-    call(r.score || 'Miss', r.score === 10 ? 'Dead centre' : r.score ? (Math.abs(r.blown) >= 0.035 ? `Wind took it ${Math.round(Math.abs(r.blown) * 100)} cm ${r.blown > 0 ? 'right' : 'left'}` : '') : r.hit ? 'Just off the edge' : power < 0.9 ? 'Too low. Pull right back.' : 'Wide of the target');
+    const lead = RANGES[G.dist].m && Math.abs(r.tv) > 0.3 ? (r.hit ? r.x : r.off ?? 0) * Math.sign(r.tv) : 0, late = Math.abs(lead) < 0.09 ? '' : lead < 0 ? (r.score ? 'A touch behind it' : 'Behind it. Aim further ahead.') : r.score ? 'A touch ahead of it' : 'Too far ahead of it';
+    call(r.score || 'Miss', r.score === 10 ? 'Dead centre' : late && power >= 0.9 ? late : r.score ? (Math.abs(r.blown) >= 0.035 ? `Wind took it ${Math.round(Math.abs(r.blown) * 100)} cm ${r.blown > 0 ? 'right' : 'left'}` : '') : r.hit ? 'Just off the edge' : power < 0.9 ? 'Too low. Pull right back.' : 'Wide of the target');
     setTimeout(() => { G.close = false; }, 1850);
     setTimeout(() => { G.flying = false; string.busy = false; wind.shift(); if (G.scores.length >= ARROWS) finish(); }, 2000);
   });
 }
 function call(big, small) { const c = $('#call'); c.classList.remove('go'); c.classList.toggle('top', big >= 9); c.textContent = big; c.style.fontSize = typeof big === 'number' ? '' : '92px'; if (small) { const s = document.createElement('small'); s.textContent = small; c.append(s); } void c.offsetWidth; c.classList.add('go'); }
-function card() { $('#far').textContent = G.dist + ' metres'; const o = $('#card'); o.innerHTML = ''; for (let i = 0; i < ARROWS; i++) { const l = document.createElement('li'); if (i < G.scores.length) { l.className = 'c' + G.scores[i]; l.textContent = G.scores[i] || '–'; } else if (i === G.scores.length) l.className = 'now'; o.append(l); } }
+function card() { $('#far').textContent = RANGES[G.dist].m ? 'Moving target, 25 metres' : G.dist + ' metres'; const o = $('#card'); o.innerHTML = ''; for (let i = 0; i < ARROWS; i++) { const l = document.createElement('li'); if (i < G.scores.length) { l.className = 'c' + G.scores[i]; l.textContent = G.scores[i] || '–'; } else if (i === G.scores.length) l.className = 'now'; o.append(l); } }
 function say(t, ms = 1800) { $('#hint').textContent = t; G.tip = performance.now() + ms; }
 /** The ghost hand's little loop: reach, close, pull, open. Shown while no hand is in view. */
 function demo(now) {
@@ -126,8 +136,9 @@ function trouble(kind, e) {
 
 /* ---------- screens ---------- */
 function page(mode, html) { G.mode = mode; body.className = mode + (G.touch ? ' touch' : ''); $('#sheet').innerHTML = html; $('#sheet').scrollTop = 0; if (N) N.keepOn(mode === 'play' || mode === 'setup'); }
-const picker = () => `<div class="dist" role="group" aria-label="Distance to the target">${Object.keys(RANGES).map(d => `<button data-d="${d}" aria-pressed="${+d === G.dist}"><b>${d} m</b><small>${G.best[d] ? 'Best ' + G.best[d] : 'No score yet'}</small></button>`).join('')}</div>`;
-function pickers(then) { document.querySelectorAll('.dist button').forEach(b => { b.onclick = () => { const d = +b.dataset.d; if (d === G.dist) return; G.dist = d; store.set('dist', d); scene.setRange(d); sfx.tick(); document.querySelectorAll('.dist button').forEach(q => q.setAttribute('aria-pressed', String(q === b))); then(); }; }); }
+const best = d => G.best[d] ? 'Best ' + G.best[d] : 'No score yet', choice = (d, t) => `<button data-d="${d}" aria-pressed="${d === String(G.dist)}"><b>${t}</b><small>${best(d)}</small></button>`;
+const picker = () => `<div class="dist" role="group" aria-label="Choose a round">${['10', '25', '50'].map(d => choice(d, d + ' m')).join('')}${choice('move', 'Moving target, 25 m')}</div>`;
+function pickers(then) { document.querySelectorAll('.dist button').forEach(b => { b.onclick = () => { const d = b.dataset.d === 'move' ? 'move' : +b.dataset.d; if (d === G.dist) return; G.dist = d; G.roll = 0; store.set('dist', d); scene.setRange(d); sfx.tick(); document.querySelectorAll('.dist button').forEach(q => q.setAttribute('aria-pressed', String(q === b))); then(); }; }); }
 function home() {
   if (tracker) tracker.stop(); $('#cam').classList.remove('on', 'seen', 'held'); G.hand = null; scene.collect(); G.scores = []; centre();
   page('home', `<h1>Handbow</h1><p class="lead">Your phone is the bow. Your hand draws the string.</p>${picker()}<button class="go" id="go">Pick up the bow</button><button class="alt" id="tch">Play by touch</button><p class="note">The camera picture never leaves your phone.</p>`);
@@ -151,12 +162,12 @@ function drawStep() {
 function showStep() { if (G.mode !== 'setup' || !$('#fill')) return; $('#fill').style.transform = `scaleX(${setUp.fill})`; const w = setUp.why ? (tracker.dark ? 'It’s too dark to see your hand.' : 'I can’t see your hand yet.') : ''; if ($('#why').textContent !== w) $('#why').textContent = w; }
 
 function play(holding) {
-  wind.round(); scene.collect(); G.scores = []; G.flying = false; G.close = false; G.drawn = 0; G.tip = 0; string.cal = reach(G.cal); G.began = performance.now(); G.demo0 = 0; string.feel = G.opt.feel; string.busy = false; string.drop(); string.state = 'away'; centre(); card();
-  page('play', ''); if (holding && holding.zg) string.hold(performance.now(), holding.zg, holding.top, holding.rest); else if (wind.on && (G.touch || G.shots > 2) && G.dist > 10 && Math.abs(Math.sin(wind.way)) > 0.42 && wind.base > 2) { const w = Math.sin(wind.way) > 0 ? 'left' : 'right'; say(`Wind from the ${w}. Aim a little ${w}.`, 3200); } 
+  wind.round(); wind.cap = RANGES[G.dist].breeze || 8; scene.collect(); G.scores = []; G.flying = false; G.close = false; G.drawn = 0; G.tip = 0; string.cal = reach(G.cal); G.began = performance.now(); G.demo0 = 0; string.feel = G.opt.feel; string.busy = false; string.drop(); string.state = 'away'; centre(); card();
+  page('play', ''); if (RANGES[G.dist].m && (G.touch || G.shots > 2)) say('Follow the target, and aim a little ahead of it.', 3600); if (holding && holding.zg) string.hold(performance.now(), holding.zg, holding.top, holding.rest); else if (wind.on && (G.touch || G.shots > 2) && G.dist !== 10 && G.dist !== 'move' && Math.abs(Math.sin(wind.way)) > 0.42 && wind.base > 2) { const w = Math.sin(wind.way) > 0 ? 'left' : 'right'; say(`Wind from the ${w}. Aim a little ${w}.`, 3200); } 
 }
 function finish() {
   const s = G.scores.reduce((a, b) => a + b, 0), was = G.best[G.dist] || 0, top = s > was; if (top) { G.best[G.dist] = s; store.set('bests', G.best); }
-  page('end', `<div class="score"><b>${s}</b><h2>out of 60<br>at ${G.dist} metres</h2></div><p>${top ? 'Your best yet at this distance.' : 'Your best here is ' + was + '.'}</p><div class="rings">${G.scores.map(n => `<span class="c${n}">${n || '–'}</span>`).join('')}</div>${picker()}<button class="go" id="re">Shoot six more</button><div class="row"><button class="alt" id="op">Options</button><button class="alt" id="hm">Home</button></div>`);
+  page('end', `<div class="score"><b>${s}</b><h2>out of 60<br>${RANGES[G.dist].m ? 'on the move' : `at ${G.dist} metres`}</h2></div><p>${top ? 'Your best yet in this round.' : 'Your best here is ' + was + '.'}</p><div class="rings">${G.scores.map(n => `<span class="c${n}">${n || '–'}</span>`).join('')}</div>${picker()}<button class="go" id="re">Shoot six more</button><div class="row"><button class="alt" id="op">Options</button><button class="alt" id="hm">Home</button></div>`);
   pickers(() => {}); $('#re').onclick = () => { wake(); play(); }; $('#op').onclick = () => options(finish); $('#hm').onclick = home;
 }
 let backTo = null;
@@ -187,9 +198,10 @@ function tick(now) {
   G.shown += (G.drawn - G.shown) * (1 - Math.exp(-dt * (G.drawn < G.shown ? 40 : 22)));
   const live = G.mode === 'play', held = live && (G.touch ? !!drag.on : string.state === 'held');
   if (held) sfx.draw(G.shown); const q = held ? Math.floor(G.shown * 4 + 0.08) : 0; if (q > step25) buzz(q === 4 ? 1 : 0); step25 = q;
+  if (!G.close) { const a = where(G.roll).leg; G.roll += dt; if (live && RANGES[G.dist].m && where(G.roll).leg !== a) sfx.clunk(); }
   wind.step(dt, held || G.flying); dials(live); breeze(live && !G.asleep ? wind.speed / 8 : 0);
   const dm = live && !G.touch ? demo(now) : { show: false, pull: 0 };
-  scene.frame({ demo: dm, near: live && !G.touch && !G.flying ? string.near : 0, ready: live && !G.flying && !held && !G.touch && G.scores.length < ARROWS, wind, yaw: G.yaw, pitch: G.pitch, draw: held ? G.shown : dm.show ? dm.pull : 0, held, nocked: (live && !G.flying && !dm.gone && G.scores.length < ARROWS) || G.mode === 'home', hand: live && !G.touch ? G.hand : null, close: G.close && live, hero: G.mode === 'home', bare: !live && G.mode !== 'home' && G.mode !== 'load', dt, t: now });
+  scene.frame({ roll: G.roll, demo: dm, near: live && !G.touch && !G.flying ? string.near : 0, ready: live && !G.flying && !held && !G.touch && G.scores.length < ARROWS, wind, yaw: G.yaw, pitch: G.pitch, draw: held ? G.shown : dm.show ? dm.pull : 0, held, nocked: (live && !G.flying && !dm.gone && G.scores.length < ARROWS) || G.mode === 'home', hand: live && !G.touch ? G.hand : null, close: G.close && live, hero: G.mode === 'home', bare: !live && G.mode !== 'home' && G.mode !== 'load', dt, t: now });
   if (live) {
     $('#bar b').style.transform = `scaleY(${G.shown})`; $('#bar').classList.toggle('full', G.shown > 0.93);
     const s = $('#sight'), o = G.flying ? 0 : held ? 0.35 + 0.65 * G.shown : 0.35; s.style.opacity = G.close ? 0 : o; s.firstElementChild.style.transform = `scale(${1.7 - G.shown * 0.95})`; guide(now);
@@ -214,7 +226,7 @@ window.HB = {
 if (!scene) page('page', '<h2>This phone can’t draw the range</h2><p>Updating “Android System WebView” in the Play Store usually fixes this.</p>');
 else {
   page('boot', '<h1>Handbow</h1><div class="meter"><b id="ld"></b></div>'); const b = $('#ld'); b.style.transition = 'transform 2.5s cubic-bezier(.1,.7,.3,1)'; requestAnimationFrame(() => { b.style.transform = 'scaleX(.9)'; });
-  scene.D = G.dist; scene.ready.then(() => { last = performance.now(); requestAnimationFrame(tick); home(); }, e => { console.warn(e); page('page', '<h2>The range didn’t load</h2><p>Close Handbow and open it again. If that doesn’t help, install the latest version again.</p>'); $('#sheet').insertAdjacentHTML('beforeend', `<p>Details: ${String(e.message || e).slice(0, 120)}</p>`); });
+  scene.K = G.dist; scene.ready.then(() => { last = performance.now(); requestAnimationFrame(tick); home(); }, e => { console.warn(e); page('page', '<h2>The range didn’t load</h2><p>Close Handbow and open it again. If that doesn’t help, install the latest version again.</p>'); $('#sheet').insertAdjacentHTML('beforeend', `<p>Details: ${String(e.message || e).slice(0, 120)}</p>`); });
 }
 document.addEventListener('visibilitychange', () => { if (!N) document.hidden ? HB.onPause() : HB.onResume(); });
 if (N) N.ready();

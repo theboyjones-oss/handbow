@@ -18,3 +18,12 @@ for src, out, a0, a1 in (('base', 'range', -37, 41), ('inset', 'range_near', -21
     h, w = f.shape[:2]; lat = np.linspace(a1, a0, h)[:, None]; b, g, r = f[..., 0], f[..., 1], f[..., 2]; warm = np.maximum(r, g) - b; leaf = ss(.12, .26, warm) * ss(1.2, 3.5, lat); grass = ss(.03, .14, g - b) * ss(-3.5, -8, lat) * .55
     m = np.clip(leaf + grass, 0, 1); m = cv2.resize(m, (256, 256 * h // w), interpolation=cv2.INTER_AREA); m = cv2.GaussianBlur(m, (0, 0), 2.2); cv2.imwrite(O + out + '_m.webp', (m * 255).astype(np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 80])
 if os.path.exists('/tmp/r/env.hdr'): shutil.copy('/tmp/r/env.hdr', O + 'sky.hdr')
+# The rolling target: cut-outs, saved with their edges already blended so no dark fringe shows.
+M = sys.argv[2] if len(sys.argv) > 2 else '/tmp/m/'
+for n in ('cart', 'rail', 'wheel', 'shadow'):
+    if not os.path.exists(M + n + '.png'): continue
+    i = cv2.imread(M + n + '.png', cv2.IMREAD_UNCHANGED); i = i.astype(np.float32) / (65535 if i.dtype == np.uint16 else 255); a = i[..., 3:]; f = grade((i[..., :3] * 255).astype(np.uint8))
+    if n == 'cart': h, w = a.shape[:2]; yy, xx = np.mgrid[0:h, 0:w]; r = np.hypot(-2.75 + xx / w * 5.5, 2.85 - yy / h * 6.45 - np.degrees(np.arctan2(-.25, 25))) / np.degrees(.61 / 25); f = ink(f, ss(1.04, .98, r)[..., None])
+    if n in ('rail', 'wheel'): f = f * .86
+    if n == 'shadow': h, w = a.shape[:2]; x = np.linspace(0, 1, w)[None, :, None]; a = a * ss(0, .04, x) * ss(1, .93, x); f = f * 0 + np.array([.05, .07, .05], np.float32)
+    cv2.imwrite(O + 'mover_' + n + '.webp', (np.concatenate([f * a, a], -1) * 255 + .5).astype(np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 90 if n != 'shadow' else 80])
