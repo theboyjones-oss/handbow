@@ -1,6 +1,8 @@
 # The rolling target for the moving round, as cut-outs with clear backgrounds, lit like the range.
-# python mover.py <cart|rail|wheel|shadow> <width> <samples> <file> 25
+# python mover.py <cart|rail|wheel|shadow> <width> <samples> <file> <10|25|50>
 import sys, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from boxes import SPAN, box as frame
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'range.py')).read()
 cut = lambda a, b: src[src.index(a):src.index(b)]
 exec(compile(src[:src.index("grid('hills'")], 'range', 'exec'))
@@ -32,15 +34,15 @@ if WHAT == 'wheel': wheel(0, Y0 - .06, .27)
 if WHAT == 'shadow': [wheel(x, Y0 - .06, .27) for x in (-.70, .70)]
 if WHAT == 'cart': [wheel(x, Y1 - .05, .27) for x in (-.70, .70)]          # the far pair; the near pair turn in the game
 if WHAT == 'rail':
+    H = SPAN[int(DIST)] + 1.45; Q = (2 * H + .005) / 3
     for y in (Y0 - .06, Y1 - .05):
-        for a in range(3): box(-3.35 + a * 2.235, -3.35 + (a + 1) * 2.235 - .008, y - .045, y + .045, .035, .112)
-        for x in np.arange(-3.3, 3.31, .55): v, f, u = tube([(x, y, .11), (x, y, .118), (x, y, .121)], [.011, .010, .003], 8); mesh('nail', v, f, iron2, sm=True)
-    for x in np.arange(-3.2, 3.21, .8): box(x - .07, x + .07, Y0 - .28, Y1 + .18, -.03, .045)
-    for x in (-3.32, 3.32): box(x - .06, x + .06, Y0 - .13, Y0 + .02, 0, .36); box(x - .06, x + .06, Y1 - .12, Y1 + .02, 0, .36); log((x, Y0 - .12, .30), (x, Y1 + .05, .30), .05)
+        for a in range(3): box(-H + a * Q, -H + (a + 1) * Q - .008, y - .045, y + .045, .035, .112)
+        for x in np.arange(-H + .05, H - .04, .55): v, f, u = tube([(x, y, .11), (x, y, .118), (x, y, .121)], [.011, .010, .003], 8); mesh('nail', v, f, iron2, sm=True)
+    for x in np.linspace(-H + .15, H - .15, round(H * 2.6)): box(x - .07, x + .07, Y0 - .28, Y1 + .18, -.03, .045)
+    for x in (-H + .03, H - .03): box(x - .06, x + .06, Y0 - .13, Y0 + .02, 0, .36); box(x - .06, x + .06, Y1 - .12, Y1 + .02, 0, .36); log((x, Y0 - .12, .30), (x, Y1 + .05, .30), .05)
 exec(cut("w = bpy.data.worlds.new('w')", "if WHAT == 'base'"))
-BOX = {'cart': (-2.75, 2.75, -3.6, 2.85), 'rail': (-9, 9, -4.7, -2.4), 'shadow': (-3.4, 15.6, -4.6, -1.2)}
 if WHAT == 'wheel': cam.location = (0, DIST - 3, .27); cd.sensor_fit = 'VERTICAL'; cd.type = 'ORTHO'; cd.ortho_scale = .34; r.resolution_x = r.resolution_y = WIDTH
-else: b = BOX[WHAT]; pano(*b, WIDTH, round(WIDTH * (b[3] - b[2]) / (b[1] - b[0])))
+else: b = frame(WHAT, int(DIST)); pano(*b, WIDTH, round(WIDTH * (b[3] - b[2]) / (b[1] - b[0])))
 if WHAT in ('shadow', 'rail'):
     for o in floor: o.hide_render = True
     c0 = mesh('catch', [(-30, 10, .03), (40, 10, .03), (40, 60, .03), (-30, 60, .03)], [(0, 1, 2, 3)], surface('g', (.10, .12, .04), 1)); c0.is_shadow_catcher = True

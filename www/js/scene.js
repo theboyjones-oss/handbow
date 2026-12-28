@@ -8,12 +8,16 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 export const FACE = 0.61, TY = 1.35, EYE = 1.6;
 /** The three ranges. gain: how far the view turns with the phone. full: the zoom at full draw. drift: metres an 8 mph crosswind moves a fully drawn arrow. pic: where the target picture sits, in degrees. */
 export const RANGES = { 10: { gain: 0.6, full: 32, drift: 0.045, pic: [-7, 16, -11, 7.2] }, 25: { gain: 0.45, full: 21, drift: 0.13, pic: [-3.2, 10, -4.6, 3] }, 50: { gain: 0.32, full: 13, drift: 0.25, pic: [-1.8, 6, -2.4, 1.6] },
-  move: { m: 25, gain: 0.45, full: 26, drift: 0.13, breeze: 4 } };
+  // Rolling targets. The further off, the slower, so the lead always stays on the target face.
+  move10: { m: 10, gain: 0.6, full: 36, drift: 0.045, breeze: 4, speed: 1.2, span: 1.6 },
+  move: { m: 25, gain: 0.45, full: 26, drift: 0.13, breeze: 4, speed: 0.9, span: 1.9 },
+  move50: { m: 50, gain: 0.32, full: 16, drift: 0.25, breeze: 4, speed: 0.6, span: 2.0 } };
 /** How far away each round's target stands. */
 export const metres = k => RANGES[k].m || +k;
 /** Straight at the gold from eye height. */
 export const level = k => Math.atan2(TY - EYE, metres(k));
-const CART = [-2.75, 2.75, -3.6, 2.85], RAIL = [-9, 9, -4.7, -2.4], CAST = [-3.4, 15.6, -4.6, -1.2];
+/** Where the trolley's pictures sit in the view, in degrees. art/boxes.py holds the same sums. */
+function boxes({ m: d, span }) { const a = (m, r) => Math.atan2(m, r) / RAD, h = span + 1.45; return { cart: [a(-1.2, d), a(1.2, d), a(-1.6, d - 0.3), a(1.28, d)], rail: [a(-h - 0.35, d), a(h + 1.3, d), a(-1.68, d - 0.4), a(-1, d + 1.2)], cast: [a(-1.5, d), a(7.2, d + 2.5), a(-1.66, d - 0.5), a(-1.6, d + 5)] }; }
 const V = (x, y, z) => new T.Vector3(x, y, z), lerp = (a, b, k) => a + (b - a) * k, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const ease = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const SUN = V(-0.887, 0.292, 0.358), RAD = Math.PI / 180, ART = 'art/';
@@ -145,19 +149,20 @@ export class Scene {
   }
 
   async build() {
-    const [mc, mr, mw, ms, p10, p25, p50, base, inset, bm, im, close, env, lt, rt, bow, bowN, bowR, lea, leaN, leaR, fea, ban] = await Promise.all([tex('mover_cart'), tex('mover_rail'), tex('mover_wheel'), tex('mover_shadow'), tex('target_10'), tex('target_25'), tex('target_50'), tex('range'), tex('range_near'), tex('range_m'), tex('range_near_m'), tex('close'), get(new HDRLoader(), 'sky.hdr'), get(new GLTFLoader(), 'glove_left.glb'), get(new GLTFLoader(), 'glove_right.glb'), tex('bow', { col: true }), tex('bow_n'), tex('bow_r'), tex('leather', { col: true, rep: 6 }), tex('leather_n', { rep: 6 }), tex('leather_r', { rep: 6 }), tex('feather', { col: true }), tex('banner', { col: true })]);
+    const [mw, ...cuts] = await Promise.all([tex('mover_wheel'), ...[10, 25, 50].flatMap(d => ['cart', 'rail', 'shadow'].map(n => tex(`mover_${n}${d}`)))]);
+    const [p10, p25, p50, base, inset, bm, im, close, env, lt, rt, bow, bowN, bowR, lea, leaN, leaR, fea, ban] = await Promise.all([tex('target_10'), tex('target_25'), tex('target_50'), tex('range'), tex('range_near'), tex('range_m'), tex('range_near_m'), tex('close'), get(new HDRLoader(), 'sky.hdr'), get(new GLTFLoader(), 'glove_left.glb'), get(new GLTFLoader(), 'glove_right.glb'), tex('bow', { col: true }), tex('bow_n'), tex('bow_r'), tex('leather', { col: true, rep: 6 }), tex('leather_n', { rep: 6 }), tex('leather_r', { rep: 6 }), tex('feather', { col: true }), tex('banner', { col: true })]);
     env.mapping = T.EquirectangularReflectionMapping; const pm = new T.PMREMGenerator(this.r), e = pm.fromEquirectangular(env).texture; pm.dispose(); env.dispose(); this.world.environment = this.near.environment = e; this.near.environmentIntensity = 1.05; this.world.environmentIntensity = 1.7;
-    arrowKit = arrowParts(fea); this.buildWorld(base, inset, bm, im, close, ban, { 10: p10, 25: p25, 50: p50 }, [mc, mr, mw, ms]); this.buildBow(bow, bowN, bowR, lea, leaN, leaR);
+    arrowKit = arrowParts(fea); this.buildWorld(base, inset, bm, im, close, ban, { 10: p10, 25: p25, 50: p50 }, mw, cuts); this.buildBow(bow, bowN, bowR, lea, leaN, leaR);
     const leather = Std({ map: lea, normalMap: leaN, roughnessMap: leaR, normalScale: new T.Vector2(0.75, 0.75), vertexColors: true, roughness: 1 }), wool = Std({ vertexColors: true, ...cloth() }), thread = Std({ vertexColors: true, roughness: 0.7 });
     this.gloves = [lt, rt].map(g => { const q = new Glove(g); q.skins.forEach(s => { s.material = { leather, wool, thread }[s.material.name.replace(/\..*/, '')] || leather; }); this.near.add(q.g); q.g.visible = false; return q; });
-    this.gloves.forEach(g => { g.g.visible = true; }); for (const m of [mc, mr, mw, ms, p10, p25, p50, base, inset, bm, im, close]) this.r.initTexture(m); this.r.compile(this.world, this.cam); this.r.compile(this.near, this.eye); this.gloves.forEach(g => { g.g.visible = false; }); this.ok = true; this.setRange(this.K);
+    this.gloves.forEach(g => { g.g.visible = true; }); for (const m of [mw, ...cuts, p10, p25, p50, base, inset, bm, im, close]) this.r.initTexture(m); this.r.compile(this.world, this.cam); this.r.compile(this.near, this.eye); this.gloves.forEach(g => { g.g.visible = false; }); this.ok = true; this.setRange(this.K);
   }
 
-  buildWorld(base, inset, bm, im, close, ban, pics, [mc, mr, mw, ms]) {
+  buildWorld(base, inset, bm, im, close, ban, pics, mw, cuts) {
     const w = this.world; this.wraps = [wrap(base, bm, -39, 39, -37, 41, 200, false), wrap(inset, im, -16, 16, -21, 19, 190, true)]; const still = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); still.needsUpdate = true; this.pics = {};
     for (const [d, r] of Object.entries(RANGES)) { if (!r.pic) continue; const m = wrap(pics[d], still, ...r.pic, 180, true); m.renderOrder = -8; m.visible = false; this.pics[d] = m; this.wraps.push(m); } this.wraps.forEach(m => w.add(m));
-    this.rail = cutout(mr, RAIL, -7); this.cast = cutout(ms, CAST, -6.5); this.cart = cutout(mc, CART, -6); w.add(this.rail, this.cast, this.cart);
-    const wg = new T.PlaneGeometry(0.34, 0.34); this.wheels = [-0.70, 0.70].map(x => { const q = new T.Mesh(wg, this.cart.material.clone()); q.material.uniforms.map.value = mw; q.renderOrder = -5.5; q.visible = false; q.userData.x = x; w.add(q); return q; });
+    this.rigs = {}; ['move10', 'move', 'move50'].forEach((k, i) => { const b = boxes(RANGES[k]), q = this.rigs[k] = { rail: cutout(cuts[i * 3 + 1], b.rail, -7), cast: cutout(cuts[i * 3 + 2], b.cast, -6.5), cart: cutout(cuts[i * 3], b.cart, -6) }; w.add(q.rail, q.cast, q.cart); });
+    const wg = new T.PlaneGeometry(0.34, 0.34); this.wheels = [-0.70, 0.70].map(x => { const q = new T.Mesh(wg, this.rigs.move.cart.material.clone()); q.material.uniforms.map.value = mw; q.renderOrder = -5.5; q.visible = false; q.userData.x = x; w.add(q); return q; });
     this.mount = new T.Group(); w.add(this.mount); // arrows that hit ride along with the target
     const sun = new T.DirectionalLight(0xffc489, 5.2); sun.position.copy(SUN); w.add(sun);
     const D = 60, h = 2 * D * Math.tan(17 * RAD); this.plate = new T.Mesh(new T.PlaneGeometry(h * 0.62, h), new T.ShaderMaterial({ uniforms: { map: { value: close } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform sampler2D map;varying vec2 u;void main(){gl_FragColor=vec4(texture2D(map,u).rgb,1.);}', depthWrite: false, depthTest: false }));
@@ -179,12 +184,12 @@ export class Scene {
   }
   /** Puts the target at 10, 25 or 50 metres. */
   setRange(k) {
-    this.K = k; this.D = metres(k); this.moving = !!RANGES[k].m; this.tx = this.was = 0; this.tv = 0; this.collect(); if (!this.plug) return; this.place();
+    this.K = k; this.D = metres(k); this.moving = !!RANGES[k].m; this.rig = this.rigs && this.rigs[k]; this.tx = this.was = 0; this.tv = 0; this.collect(); if (!this.plug) return; for (const f of this.flags) f.renderOrder = this.moving && this.D < 11 ? -8 : 0; this.place(); // at 10 metres the trolley passes in front of the pennants
   }
   /** Moves everything that belongs to the target to where it is now. */
   place() {
     const d = this.D, x = this.tx; this.plug.position.set(x, TY, -d); this.mount.position.x = x; this.shut.position.set(1.15 + x, 1.95, 3.5 - d); this.shut.rotation.set(-0.1, 0.318, 0); this.shut.updateMatrixWorld(); this.plate.position.set(0, 0, -60).applyMatrix4(this.shut.matrixWorld);
-    if (this.moving) { const a = -Math.atan2(x, d); this.cart.rotation.y = this.cast.rotation.y = a; for (const w of this.wheels) { w.position.set(x + w.userData.x, 0.27, -d); w.rotation.z = -(x + w.userData.x) / 0.155; } }
+    if (this.moving) { const a = -Math.atan2(x, d); this.rig.cart.rotation.y = this.rig.cast.rotation.y = a; for (const w of this.wheels) { w.position.set(x + w.userData.x, 0.27, -d); w.rotation.z = -(x + w.userData.x) / 0.155; } }
   }
   burst(at, dir, straw) { const C = new T.Color(); this.bits.visible = true; this.bt = 0; this.bp.forEach((b, i) => { b.p.copy(at); b.v.set((Math.random() - 0.5) * 2.6, Math.random() * 2.2 - 0.4, 0.8 + Math.random() * 2.4); if (!straw) b.v.y = 1 + Math.random() * 2.4; b.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); b.l = straw ? 0.018 + Math.random() * 0.055 : 0.01 + Math.random() * 0.03; this.bits.setColorAt(i, straw ? C.setHSL(0.11, 0.6, 0.45 + Math.random() * 0.25) : C.setHSL(0.2 + Math.random() * 0.08, 0.5, 0.16 + Math.random() * 0.12)); }); this.bits.instanceColor.needsUpdate = true; }
 
@@ -211,8 +216,8 @@ export class Scene {
     if (!this.ok) { this.r.clear(); return; } const { dt } = s, W = (this.wind = s.wind), k = c => 1 - Math.exp(-c * dt), T1 = s.t / 1000;
     this.draw += (s.draw - this.draw) * k(s.held ? 26 : 60); this.held += ((s.held ? 1 : 0) - this.held) * k(18); this.kick *= Math.exp(-9 * dt); this.jolt *= Math.exp(-7 * dt); const buzz = this.kick * Math.sin(s.t * 0.09) * 0.02, d = this.draw, b = this.bow;
     this.carry += dt * (0.12 + W.x * 0.16); for (const m of this.wraps) { const u = m.material.uniforms; u.t.value = T1; u.blow.value = W.speed / 8; u.carry.value = this.carry; m.visible = !s.close; } this.plate.visible = s.close; for (const o of [...this.flags, this.leaves, this.dust]) o.visible = !s.close;
-    if (this.moving) { const q = where(s.roll || 0); this.was = this.tx; this.tx = q.x; this.tv = q.v; this.place(); } else this.was = this.tx;
-    for (const d in this.pics) this.pics[d].visible = !s.close && d === String(this.K); for (const o of [this.rail, this.cast, this.cart, ...this.wheels]) o.visible = this.moving && !s.close; if (s.close) { this.push += dt; const c = this.shut; c.fov = (this.wide ? 21 : 33.5) - 2.4 * (1 - Math.exp(-this.push * 1.5)); c.rotation.set(-0.1 + this.jolt * Math.sin(s.t * 0.07) * 0.004, 0.318 + this.jolt * Math.sin(s.t * 0.083) * 0.004, 0); c.updateProjectionMatrix(); } else this.push = 0;
+    if (this.moving) { const q = where(s.roll || 0, RANGES[this.K]); this.was = this.tx; this.tx = q.x; this.tv = q.v; this.place(); } else this.was = this.tx;
+    for (const d in this.pics) this.pics[d].visible = !s.close && d === String(this.K); for (const k in this.rigs) for (const o of Object.values(this.rigs[k])) o.visible = k === this.K && !s.close; for (const o of this.wheels) o.visible = this.moving && !s.close; if (s.close) { this.push += dt; const c = this.shut; c.fov = (this.wide ? 21 : 33.5) - 2.4 * (1 - Math.exp(-this.push * 1.5)); c.rotation.set(-0.1 + this.jolt * Math.sin(s.t * 0.07) * 0.004, 0.318 + this.jolt * Math.sin(s.t * 0.083) * 0.004, 0); c.updateProjectionMatrix(); } else this.push = 0;
     this.live(dt, T1); this.stepArrows(dt); for (const o of this.arrows) { const f = s.close ? 1.45 : (o.live ? 1.7 : 2) * Math.max(1, this.D / 18); o.a.userData.fat.scale.set(f, f, 1); if (o.dark) o.dark.visible = s.close; }
     const c = this.cam; c.rotation.set(s.pitch + this.kick * Math.sin(s.t * 0.05) * 0.0035, s.yaw + this.kick * Math.sin(s.t * 0.061) * 0.0035, 0); const fov = lerp(46, RANGES[this.K].full, ease(0, 1, d)) + (s.hero ? 4 : 0); c.fov = this.wide ? fov * 0.62 : fov; c.updateProjectionMatrix();
     this.r.clear(); this.r.render(this.world, s.close ? this.shut : c); if (s.close || s.bare) return;

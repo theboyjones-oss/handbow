@@ -20,10 +20,11 @@ for src, out, a0, a1 in (('base', 'range', -37, 41), ('inset', 'range_near', -21
 if os.path.exists('/tmp/r/env.hdr'): shutil.copy('/tmp/r/env.hdr', O + 'sky.hdr')
 # The rolling target: cut-outs, saved with their edges already blended so no dark fringe shows.
 M = sys.argv[2] if len(sys.argv) > 2 else '/tmp/m/'
-for n in ('cart', 'rail', 'wheel', 'shadow'):
-    if not os.path.exists(M + n + '.png'): continue
-    i = cv2.imread(M + n + '.png', cv2.IMREAD_UNCHANGED); i = i.astype(np.float32) / (65535 if i.dtype == np.uint16 else 255); a = i[..., 3:]; f = grade((i[..., :3] * 255).astype(np.uint8))
-    if n == 'cart': h, w = a.shape[:2]; yy, xx = np.mgrid[0:h, 0:w]; r = np.hypot(-2.75 + xx / w * 5.5, 2.85 - yy / h * 6.45 - np.degrees(np.arctan2(-.25, 25))) / np.degrees(.61 / 25); f = ink(f, ss(1.04, .98, r)[..., None])
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from boxes import box
+for name, n, d in [('wheel', 'wheel', 25)] + [(f'{n}{d}', n, d) for n in ('cart', 'rail', 'shadow') for d in (10, 25, 50)]:
+    if not os.path.exists(M + name + '.png'): continue
+    i = cv2.imread(M + name + '.png', cv2.IMREAD_UNCHANGED); i = i.astype(np.float32) / (65535 if i.dtype == np.uint16 else 255); a = i[..., 3:]; f = grade((i[..., :3] * 255).astype(np.uint8)); h, w = a.shape[:2]
+    if n == 'cart': l0, l1, a0, a1 = box(n, d); yy, xx = np.mgrid[0:h, 0:w]; r = np.hypot(l0 + xx / w * (l1 - l0), a1 - yy / h * (a1 - a0) - np.degrees(np.arctan2(-.25, d))) / np.degrees(.61 / d); f = ink(f, ss(1.04, .98, r)[..., None])
     if n in ('rail', 'wheel'): f = f * .86
-    if n == 'shadow': h, w = a.shape[:2]; x = np.linspace(0, 1, w)[None, :, None]; a = a * ss(0, .04, x) * ss(1, .93, x); f = f * 0 + np.array([.05, .07, .05], np.float32)
-    cv2.imwrite(O + 'mover_' + n + '.webp', (np.concatenate([f * a, a], -1) * 255 + .5).astype(np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 90 if n != 'shadow' else 80])
+    if n == 'shadow': x = np.linspace(0, 1, w)[None, :, None]; a = a * ss(0, .04, x) * ss(1, .93, x); f = f * 0 + np.array([.05, .07, .05], np.float32)
+    cv2.imwrite(O + 'mover_' + name + '.webp', (np.concatenate([f * a, a], -1) * 255 + .5).astype(np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 90 if n != 'shadow' else 80])

@@ -1,6 +1,6 @@
 # Handbow
 
-An archery game for Android where the phone is the bow. Hold it at arm's length, grab the string in front of the selfie camera, pull your hand back, and open your fingers to shoot. Four rounds: 10, 25 and 50 metres, and a target rolling side to side at 25 metres. Set in an autumn mountain clearing at golden hour.
+An archery game for Android where the phone is the bow. Hold it at arm's length, grab the string in front of the selfie camera, pull your hand back, and open your fingers to shoot. Six rounds: a still target or one rolling side to side, each at 10, 25 and 50 metres. Set in an autumn mountain clearing at golden hour.
 
 **Download the latest version:** https://github.com/theboyjones-oss/handbow/releases/latest/download/Handbow.apk
 
