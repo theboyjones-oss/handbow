@@ -36,14 +36,14 @@ function arrowParts(feather) {
   const wood = new T.CanvasTexture(c); wood.colorSpace = T.SRGBColorSpace;
   const vane = new T.PlaneGeometry(0.118, 0.0235, 10, 3), p = vane.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i) + 0.01175, x = p.getX(i); p.setXYZ(i, x, y, 0.35 * y * y / 0.0235 * (0.4 + x * 3)); } vane.computeVertexNormals(); vane.rotateY(-Math.PI / 2);
   const pt = [[0, 0.046], [0.0012, 0.04], [0.0034, 0.022], [0.0046, 0.013], [0.0046, 0.002], [0.0036, 0]].map(([x, y]) => new T.Vector2(x, y)), vm = c => Std({ map: feather, color: c, alphaTest: 0.42, side: T.DoubleSide, roughness: 0.85, envMapIntensity: 1.1 });
-  return { shaft: new T.CylinderGeometry(0.0034, 0.0034, L, 12, 1), wood: Std({ map: wood, color: 0xc9a27c, roughness: 0.38 }), vane, hens: vm(0x9c0a12), cock: vm(0xf0c66a), tip: new T.LatheGeometry(pt, 16), steel: Std({ color: 0xb9bcc0, metalness: 1, roughness: 0.24 }), nock: new T.CapsuleGeometry(0.0037, 0.009, 4, 10), bone: Std({ color: 0x2a1d16, roughness: 0.3 }) };
+  return { shaft: new T.CylinderGeometry(0.0034, 0.0034, L, 12, 1), wood: Std({ map: wood, color: 0xc9a27c, roughness: 0.38 }), vane, hens: vm(0x9c0a12), cock: vm(0xf0c66a), blue: vm(0x1747c9), pale: vm(0xe8eef8), tip: new T.LatheGeometry(pt, 16), steel: Std({ color: 0xb9bcc0, metalness: 1, roughness: 0.24 }), nock: new T.CapsuleGeometry(0.0037, 0.009, 4, 10), bone: Std({ color: 0x2a1d16, roughness: 0.3 }) };
 }
 /** Points down -z with its nock at the origin. The inner body turns about the point, for the shudder on impact. */
-export function makeArrow() {
+export function makeArrow(blue) {
   const k = arrowKit, g = new T.Group(), b = new T.Group(), m = new T.Group(); b.position.z = -L; m.position.z = L; g.add(b); b.add(m); g.userData = { body: b, fat: m };
   const add = (geo, mat, z, rx = 0) => { const q = new T.Mesh(geo, mat); q.position.z = z; q.rotation.x = rx; q.castShadow = true; m.add(q); return q; };
   add(k.shaft, k.wood, -L / 2, Math.PI / 2); add(k.tip, k.steel, -L, -Math.PI / 2); add(k.nock, k.bone, 0.002, Math.PI / 2);
-  for (let i = 0; i < 3; i++) { const p = new T.Group(), f = new T.Mesh(k.vane, i ? k.hens : k.cock); f.position.set(0, 0.0032, -0.09); f.castShadow = true; p.add(f); p.rotation.z = i * Math.PI * 2 / 3; m.add(p); }
+  for (let i = 0; i < 3; i++) { const p = new T.Group(), f = new T.Mesh(k.vane, i ? (blue ? k.blue : k.hens) : blue ? k.pale : k.cock); f.position.set(0, 0.0032, -0.09); f.castShadow = true; p.add(f); p.rotation.z = i * Math.PI * 2 / 3; m.add(p); }
   return g;
 }
 
@@ -216,10 +216,10 @@ export class Scene {
     if (!this.ok) { this.r.clear(); return; } const { dt } = s, W = (this.wind = s.wind), k = c => 1 - Math.exp(-c * dt), T1 = s.t / 1000;
     this.draw += (s.draw - this.draw) * k(s.held ? 26 : 60); this.held += ((s.held ? 1 : 0) - this.held) * k(18); this.kick *= Math.exp(-9 * dt); this.jolt *= Math.exp(-7 * dt); const buzz = this.kick * Math.sin(s.t * 0.09) * 0.02, d = this.draw, b = this.bow;
     this.carry += dt * (0.12 + W.x * 0.16); for (const m of this.wraps) { const u = m.material.uniforms; u.t.value = T1; u.blow.value = W.speed / 8; u.carry.value = this.carry; m.visible = !s.close; } this.plate.visible = s.close; for (const o of [...this.flags, this.leaves, this.dust]) o.visible = !s.close;
-    if (this.moving) { const q = where(s.roll || 0, RANGES[this.K]); this.was = this.tx; this.tx = q.x; this.tv = q.v; this.place(); } else this.was = this.tx;
+    this.roll = s.roll || 0; if (this.moving) { const q = where(s.roll || 0, RANGES[this.K]); this.was = this.tx; this.tx = q.x; this.tv = q.v; this.place(); } else this.was = this.tx;
     for (const d in this.pics) this.pics[d].visible = !s.close && d === String(this.K); for (const k in this.rigs) for (const o of Object.values(this.rigs[k])) o.visible = k === this.K && !s.close; for (const o of this.wheels) o.visible = this.moving && !s.close; if (s.close) { this.push += dt; const c = this.shut; c.fov = (this.wide ? 21 : 33.5) - 2.4 * (1 - Math.exp(-this.push * 1.5)); c.rotation.set(-0.1 + this.jolt * Math.sin(s.t * 0.07) * 0.004, 0.318 + this.jolt * Math.sin(s.t * 0.083) * 0.004, 0); c.updateProjectionMatrix(); } else this.push = 0;
     this.live(dt, T1); this.stepArrows(dt); for (const o of this.arrows) { const f = s.close ? 1.45 : (o.live ? 1.7 : 2) * Math.max(1, this.D / 18); o.a.userData.fat.scale.set(f, f, 1); if (o.dark) o.dark.visible = s.close; }
-    const c = this.cam; c.rotation.set(s.pitch + this.kick * Math.sin(s.t * 0.05) * 0.0035, s.yaw + this.kick * Math.sin(s.t * 0.061) * 0.0035, 0); const fov = lerp(46, RANGES[this.K].full, ease(0, 1, d)) + (s.hero ? 4 : 0); c.fov = this.wide ? fov * 0.62 : fov; c.updateProjectionMatrix();
+    const c = this.cam; c.rotation.set(s.pitch + this.kick * Math.sin(s.t * 0.05) * 0.0035, s.yaw + this.kick * Math.sin(s.t * 0.061) * 0.0035, 0); this.look = (this.look || 0) + ((s.watch ? 1 : 0) - (this.look || 0)) * k(4); const fov = lerp(lerp(46, 40, this.look), RANGES[this.K].full, ease(0, 1, d)) + (s.hero ? 4 : 0); c.fov = this.wide ? fov * 0.62 : fov; c.updateProjectionMatrix();
     this.r.clear(); this.r.render(this.world, s.close ? this.shut : c); if (s.close || s.bare) return;
 
     // The bow.
@@ -269,6 +269,12 @@ export class Scene {
     a.position.addScaledVector(vel, 0.9 / v); this.world.add(a);
     const T0 = (D - 0.9 - L) / 58, k = 2 * RANGES[this.K].drift / (T0 * T0) / 8; // the breeze is a steady gentle push for the whole flight
     this.arrows.push({ a, vel, done, live: true, shake: 0, ax: this.wind.x * k, az: this.wind.z * k, air: 0 }); return a;
+  }
+  /** An opponent's arrow, from where they stand on the screen to a spot on the target face, x and y metres from the middle. */
+  shootFrom(at, x, y, done) {
+    const D = this.D, c = this.cam; c.updateMatrixWorld(); const d = V(at.x, at.y, 0.5).unproject(c).sub(c.position).normalize(), P = c.position.clone().addScaledVector(d, 2.6 / -d.z), t = (D + P.z - L) / 58, u = t + L / 58;
+    const X = (this.moving ? where((this.roll || 0) + t, RANGES[this.K]).x : 0) + x, vel = V((X - P.x) / u, (TY + y - P.y + 0.5 * 9.81 * t * t + L * 9.81 * t / 58) / u, -58), a = makeArrow(true); a.position.copy(P); this.aimAlong(a, vel); this.world.add(a);
+    this.arrows.push({ a, vel, done, live: true, shake: 0, ax: 0, az: 0, air: 0 });
   }
   stepArrows(dt) {
     const DIST = this.D;

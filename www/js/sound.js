@@ -34,6 +34,8 @@ export const sfx = {
   hit() { if (ok()) { tone(150, 48, 0.8, 0.16); hiss(700, 0.8, 0.7, 0.09, 'lowpass'); } },
   miss() { if (ok()) { tone(85, 40, 0.35, 0.18); hiss(350, 0.7, 0.35, 0.16, 'lowpass'); } },
   score(n) { if (ok()) [0, 4, 7].slice(0, n > 8 ? 3 : n > 5 ? 2 : 1).forEach((s, i) => setTimeout(() => ok() && tone(523 * 2 ** (s / 12), 523 * 2 ** (s / 12), 0.13, 0.4, 'triangle'), 90 * i)); },
+  /** People clapping: lots of short, uneven slaps. */
+  clap(long = 1.6) { if (ok()) for (let i = 0; i < 70 * long; i++) { const t = Math.random() ** 1.3 * long; setTimeout(() => ok() && hiss(900 + Math.random() * 1400, 1.6, 0.09 * (1 - 0.6 * t / long), 0.03 + Math.random() * 0.03), t * 1000); } },
   clunk() { if (ok()) { tone(140, 85, 0.10, 0.09, 'triangle'); hiss(420, 2, 0.10, 0.06); } },
   tick() { if (ok()) tone(880, 880, 0.08, 0.08, 'triangle'); },
 };
