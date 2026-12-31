@@ -5,14 +5,14 @@ import { StringHand, SetUp, reach } from './hand.js';
 import { Wind } from './wind.js';
 import { Archer, portrait } from './archers.js';
 import { FOES, ROUNDS, SHOOT, ME, who, sum, draw, finish as advance, mine, versus, winner, rise, guess, add, stray, six } from './cup.js';
-import { sfx, sound, wake, sleep, breeze } from './sound.js';
+import { sfx, sound, state, wake, sleep, breeze } from './sound.js';
 
 const $ = s => document.querySelector(s), body = document.body, N = window.Native || null, ARROWS = 6;
 const store = {
   get(k, d) { try { const v = N ? N.load(k) : localStorage.getItem('hb_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { const s = JSON.stringify(v); N ? N.save(k, s) : localStorage.setItem('hb_' + k, s); } catch { /* private mode */ } },
 };
-const G = { mode: 'home', touch: false, scores: [], best: store.get('bests', {}), dist: RANGES[store.get('dist', 10)] ? store.get('dist', 10) : 10, cal: store.get('cal', null), opt: { track: 'auto', feel: 'normal', sound: true, wind: true, ...store.get('opt', {}) }, yaw: 0, pitch: 0, zero: null, aims: [], shown: 0, close: false, flying: false, hand: null, sees: 0, tip: 0, drawn: 0, grabs: 0, roll: 0, shots: store.get('shots', 0), at: null, beat: store.get('beat', {}), match: null, turn: '', pending: false, hurry: false, forms: store.get('forms', {}) };
+const G = { mode: 'home', touch: false, scores: [], best: store.get('bests', {}), dist: RANGES[store.get('dist', 10)] ? store.get('dist', 10) : 10, cal: store.get('cal', null), opt: { track: 'auto', feel: 'normal', sound: true, wind: true, ...store.get('opt', {}) }, yaw: 0, pitch: 0, zero: null, aims: [], shown: 0, close: false, flying: false, hand: null, sees: 0, tip: 0, drawn: 0, grabs: 0, roll: 0, shots: store.get('shots', 0), at: null, beat: store.get('beat', {}), run: 0, match: null, turn: '', pending: false, hurry: false, forms: store.get('forms', {}) };
 sound.on = G.opt.sound; const wind = new Wind(); wind.on = G.opt.wind;
 const buzz = k => { if (N) N.haptic(k); else if (navigator.vibrate) navigator.vibrate(k === 2 ? 35 : 12); };
 const flat = () => level(G.dist), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -47,6 +47,9 @@ function aimAt(t) {
 /** The direction of a rolling target as last drawn. Always 0 for one that stands still. */
 const bearing = () => (RANGES[G.dist].m && scene ? -Math.atan2(scene.tx, scene.D) : 0);
 
+/** Does something shortly, unless that round has been left or started again by then. */
+const later = (ms, f) => { const r = G.run; setTimeout(() => { if (r === G.run) f(); }, ms); };
+
 /* ---------- one shot ---------- */
 const string = new StringHand(G.cal, {
   grab() { sfx.grab(); buzz(2); G.grabs++; if (Math.abs(G.yaw) > 0.15 || Math.abs(G.pitch - flat()) > 0.15) { centre(); say('Aim centred on the target', 1500); } },
@@ -65,11 +68,10 @@ function loose(power, yaw, pitch) {
   scene.shoot(power, yaw, pitch, r => {
     if (n !== G.scores.length) return; G.scores.push(r.score); G.last = { ...r, power }; learnForm(r); if (G.match && G.match.so) G.match.so.r = r.hit ? r.r : 9; keep(); card();
     r.hit ? sfx.hit() : sfx.miss(); if (r.score) { buzz(1); setTimeout(() => sfx.score(r.score), 160); }
-    if (r.hit) setTimeout(() => { if (n === G.scores.length - 1 && G.flying) G.close = true; }, 90);
+    if (r.hit) later(90, () => { if (n === G.scores.length - 1 && G.flying) G.close = true; });
     const lead = RANGES[G.dist].m && Math.abs(r.tv) > 0.3 ? (r.hit ? r.x : r.off ?? 0) * Math.sign(r.tv) : 0, late = Math.abs(lead) < 0.09 ? '' : lead < 0 ? (r.score ? 'A touch behind it' : 'Behind it. Aim further ahead.') : r.score ? 'A touch ahead of it' : 'Too far ahead of it';
     call(r.score || 'Miss', r.score === 10 ? 'Dead centre' : late && power >= 0.9 ? late : r.score ? (Math.abs(r.blown) >= 0.035 ? `Wind took it ${Math.round(Math.abs(r.blown) * 100)} cm ${r.blown > 0 ? 'right' : 'left'}` : '') : r.hit ? 'Just off the edge' : power < 0.9 ? 'Too low. Pull right back.' : 'Wide of the target');
-    setTimeout(() => { G.close = false; }, 1850);
-    const m = G.match; setTimeout(() => { wind.shift(); if (m === G.match) proceed(); }, 2000);
+    later(1850, () => { G.close = false; }); later(2000, () => { wind.shift(); proceed(); });
   });
 }
 /** What happens after your arrow, or as soon as you are back from the menu. */
@@ -79,7 +81,7 @@ function proceed() {
   G.flying = false; string.busy = false; if (G.scores.length >= quota()) M ? legOver() : finish(); else card();
 }
 
-function call(big, small) { const c = $('#call'); c.classList.remove('go'); c.classList.toggle('top', big >= 9); c.textContent = big; c.style.fontSize = typeof big === 'number' ? '' : '92px'; if (small) { const s = document.createElement('small'); s.textContent = small; c.append(s); } void c.offsetWidth; c.classList.add('go'); }
+function call(big, small) { const c = $('#call'); c.classList.remove('go'); c.classList.toggle('top', big >= 9); c.textContent = big; c.classList.toggle('words', typeof big !== 'number'); if (small) { const s = document.createElement('small'); s.textContent = small; c.append(s); } void c.offsetWidth; c.classList.add('go'); }
 const disc = (l, i, on) => i < l.length ? `<li class="c${l[i]}">${l[i] || '–'}</li>` : `<li${i === l.length && on ? ' class="now"' : ''}></li>`, discs = (l, on) => Array.from({ length: quota() }, (_, i) => disc(l, i, on)).join('');
 function card() {
   const M = G.match, m = metres(G.dist), mv = RANGES[G.dist].m; body.classList.toggle('versus', !!M);
@@ -118,25 +120,25 @@ function leg() {
   const M = G.match; G.dist = M.ds[M.leg]; G.roll = 0; scene.setRange(G.dist); wind.round(); wind.cap = RANGES[G.dist].breeze || 8; G.scores = cur(M).you; M.sway = (M.cup ? rise(M.foe, form()) : M.foe).sway; G.turn = ''; G.close = false; centre(); card(); keep();
 }
 function playMatch() {
-  const M = G.match; ready(); leg(); page('play', ''); card(); foe.set(M.foe); foe.rest(); G.flying = true; string.busy = true;
-  const fresh = !cur(M).you.length; if (fresh) call(M.so ? 'Shoot-off' : M.cup ? ROUNDS[M.round] : `${metres(G.dist)} metres`, `You v ${M.foe.name}`); setTimeout(() => { if (M === G.match) proceed(); }, fresh ? 1900 : 300);
+  const M = G.match; ready(); leg(); page('play', ''); card(); foe.set(M.foe); foe.rest(); G.flying = true; string.busy = true; $('#hint').textContent = '';
+  const fresh = !cur(M).you.length; if (fresh) call(M.so ? 'Shoot-off' : M.cup ? ROUNDS[M.round] : `${metres(G.dist)} metres`, `You v ${M.foe.name}`); later(fresh ? 1900 : 300, proceed);
 }
 /** The opponent's arrow. Tap the screen to hurry them along. */
 function theirs() {
-  const M = G.match, n = cur(M), d = metres(G.dist), wait = (ms, f) => setTimeout(() => { if (M === G.match) f(); }, G.hurry ? ms * 0.3 : ms);
+  const M = G.match, n = cur(M), d = metres(G.dist), wait = (ms, f) => later(G.hurry ? ms * 0.3 : ms, f);
   G.turn = 'them'; G.hurry = false; foe.rate = 1; foe.rest(); foe.set(M.foe); card(); $('#hint').textContent = `${M.foe.first} to shoot`;
   wait(300, () => foe.shoot(() => {
     const p = stray(M.sway * (RANGES[G.dist].m ? 1.2 : 1), d); sfx.loose(0.8);
     scene.shootFrom(foe.from, p.x, p.y, r => {
-      if (M !== G.match) return; n.them.push(r.score); if (M.so) M.so.t = r.hit ? r.r : 9; keep(); card(); r.hit ? sfx.hit() : sfx.miss();
-      if (r.hit && !G.hurry) setTimeout(() => { if (M === G.match && G.turn === 'them') G.close = true; }, 90); call(r.score || 'Miss', M.foe.first); foe.feel(r.score >= 9 ? 'happy' : r.score <= 5 ? 'sad' : 'normal');
+      if (M !== G.match) return; $('#hint').textContent = ''; n.them.push(r.score); if (M.so) M.so.t = r.hit ? r.r : 9; keep(); card(); r.hit ? sfx.hit() : sfx.miss();
+      if (r.hit && !G.hurry) later(90, () => { if (G.turn === 'them') G.close = true; }); call(r.score || 'Miss', M.foe.first); foe.feel(r.score >= 9 ? 'happy' : r.score <= 5 ? 'sad' : 'normal');
       wait(1250, () => { G.close = false; wait(r.score >= 9 || r.score <= 5 ? 750 : 350, () => { G.turn = ''; if (n.them.length >= quota()) return legOver(); G.flying = false; string.busy = false; card(); G.began = performance.now(); say('Your arrow', 900); }); });
     });
   }));
 }
 /** Both have shot their six: on to the next distance, a shoot-off, or the result. */
 function legOver() {
-  const M = G.match; if (cur(M).them.length < cur(M).you.length) return theirs(); const go = () => setTimeout(() => { if (M === G.match) { scene.collect(); leg(); proceed(); } }, 2300); G.flying = true; string.busy = true;
+  const M = G.match; if (cur(M).them.length < cur(M).you.length) return theirs(); const go = () => later(2300, () => { scene.collect(); leg(); proceed(); }); G.flying = true; string.busy = true;
   if (M.so) { if (M.so.r !== M.so.t) return result(M.so.r < M.so.t); M.so = { you: [], them: [] }; call('Again', 'Nothing between you'); return go(); }
   const s = sum(cur(M).you), a = total(M, 'you'), b = total(M, 'them'); if (s > (G.best[G.dist] || 0)) { G.best[G.dist] = s; store.set('bests', G.best); }
   if (M.leg < M.ds.length - 1) { M.leg++; call(`${metres(M.ds[M.leg])} metres`, a === b ? `All square at ${a}` : `You ${a}, ${M.foe.first} ${b}`); return go(); }
@@ -144,8 +146,9 @@ function legOver() {
   result(a > b);
 }
 function result(won) {
-  const M = G.match, a = total(M, 'you'), b = total(M, 'them'), so = !!M.so; G.match = null; G.turn = ''; G.flying = false; string.busy = false; G.close = false; if (won) { sfx.clap(2.4); G.beat[M.foe.name] = (G.beat[M.foe.name] || 0) + 1; store.set('beat', G.beat); }
-  let c = null; if (M.cup && (c = store.get('cup', null))) { advance(c, a, b, won); store.set('cup', c); if (c.champion === ME) { store.set('titles', store.get('titles', 0) + 1); return cup(); } }
+  const M = G.match, a = total(M, 'you'), b = total(M, 'them'), so = !!M.so; G.match = null; G.turn = ''; G.flying = false; string.busy = false; G.close = false; if (won) { G.beat[M.foe.name] = (G.beat[M.foe.name] || 0) + 1; store.set('beat', G.beat); }
+  let c = null; if (M.cup && (c = store.get('cup', null))) { advance(c, a, b, won); store.set('cup', c); if (c.champion === ME) { store.set('titles', store.get('titles', 0) + 1); sfx.clap(3.4); return cup(); } }
+  if (won) sfx.clap(2.4);
   const lines = M.ds.length > 1 ? M.ds.map((d, i) => `<tr><th>${metres(d)} metres</th><td>${sum(M.legs[i].you)}</td><td>${sum(M.legs[i].them)}</td></tr>`).join('') : '';
   page('end', `<div class="won"><div class="face">${portrait(M.foe, 'end')}</div><div><h2>${won ? 'You win' : M.foe.first + ' wins'}</h2><p>${M.cup ? ROUNDS[M.round] + (won ? '. You’re through.' : '. You’re out.') : `${metres(M.ds[0])} metres${RANGES[M.ds[0]].m ? ', moving target' : ''}.`}${so ? ' Settled by a shoot-off.' : ''}</p></div></div><table class="tally"><tr><td></td><th>You</th><th>${M.foe.first}</th></tr>${lines}<tr class="sum"><th>${lines ? 'Total' : 'Score'}</th><td>${a}</td><td>${b}</td></tr></table>${M.cup ? '<button class="go" id="draw">See the draw</button>' : `<button class="go" id="re">Play ${M.foe.first} again</button><button class="alt" id="oth">Choose someone else</button>`}<button class="alt" id="hm">Home</button>`);
   $('#hm').onclick = home; if ($('#draw')) $('#draw').onclick = cup; if ($('#re')) { $('#re').onclick = () => { wake(); G.match = versusMatch(M.foe, M.ds); G.touch ? byTouch() : begin(); }; $('#oth').onclick = foes; }
@@ -173,26 +176,29 @@ function onFrame(f) {
 }
 const stats = () => !tracker || !tracker.stream ? 'The camera is off.' : `Checking your hand ${Math.round(tracker.fps)} times a second, ${Math.round(tracker.now ? tracker.now.ms : 0)} ms each, ${tracker.using.gpu ? 'graphics chip' : tracker.using.model === 'lite' ? 'quick model' : 'precise model'}.`;
 
+let tries = 0;
 async function camera(then) {
-  G.touch = false; body.classList.remove('touch'); wake();
+  const id = ++tries, left = () => id !== tries || G.mode !== 'load'; G.touch = false; G.then = then; body.classList.remove('touch'); wake();
   if (tracker && tracker.stream) return then();
   page('load', '<h2>Getting ready</h2><p>Loading the hand tracker. If your phone asks, allow the camera.</p><div class="meter"><b id="ld"></b></div>'); const bar = $('#ld'); bar.style.transition = 'transform 4s cubic-bezier(.1,.7,.3,1)'; requestAnimationFrame(() => { bar.style.transform = 'scaleX(.9)'; });
-  let at = 'tracker';
+  let at = 'tracker', t = tracker;
   try {
-    if (!tracker || !tracker.worker) {
-      tracker = new Tracker({ frame: onFrame, slow() {}, fallback() { G.opt.track = 'auto'; store.set('opt', G.opt); if (G.mode === 'page') options(); }, ended() { if (G.mode === 'play' || G.mode === 'setup') trouble('ended'); } });
-      tracker.slow = store.get('slow', false); tracker.on.slow = () => store.set('slow', true);
-      try { await tracker.load(G.opt.track); } catch (e) { if (G.opt.track !== 'chip') throw e; G.opt.track = 'auto'; await tracker.use('auto'); }
+    if (!t) {
+      t = tracker = new Tracker({ frame: onFrame, slow() { store.set('slow', true); }, fallback() { G.opt.track = 'auto'; store.set('opt', G.opt); if ($('#stats')) options(); }, ended() { if (G.mode === 'play' || G.mode === 'setup') trouble('ended'); } });
+      t.slow = store.get('slow', false);
+      t.loaded = t.load(G.opt.track).catch(async e => { if (G.opt.track !== 'chip' || !t.worker) throw e; G.opt.track = 'auto'; store.set('opt', G.opt); await t.use('auto'); });
     }
-    at = 'camera'; if (G.mode !== 'load') return; await tracker.start(); if (!tracker.stream && !G.asleep) await tracker.start(); if (G.mode !== 'load') { tracker.stop(); return; }
+    await t.loaded; if (left()) return;
+    at = 'camera'; await t.start(); if (!t.stream && !G.asleep && !left()) await t.start(); if (id !== tries) return; if (G.mode !== 'load') { t.stop(); return; }
     $('#cam').classList.add('on'); then();
-  } catch (e) { console.warn(e); if (at === 'tracker') { if (tracker && tracker.worker) tracker.worker.terminate(); tracker = null; } if (G.mode === 'load') trouble(at === 'tracker' ? 'tracker' : e.name === 'NotAllowedError' ? 'denied' : 'camera', e); }
+  } catch (e) { console.warn(e); if (at === 'tracker') { if (t.worker) t.worker.terminate(); if (tracker === t) tracker = null; } if (!left()) trouble(at === 'tracker' ? 'tracker' : e.name === 'NotAllowedError' ? 'denied' : 'camera', e); }
 }
 function trouble(kind, e) {
+  if (G.mode === 'play') G.then = G.match ? playMatch : back2play; else if (G.mode === 'setup') G.then = steps; const back = G.then === back2play;
   const t = { denied: ['The camera is blocked', 'Handbow needs the selfie camera to see your hand. Turn on Camera for Handbow in your phone’s settings, then try again.'], camera: ['The camera didn’t start', 'Another app may be using it. Close other camera apps and try again.'], ended: ['The camera stopped', 'Another app may have taken it. Try again to carry on.'], tracker: ['The hand tracker didn’t start', 'Updating “Android System WebView” in the Play Store usually fixes this. You can still play by touch.'] }[kind];
-  page('page', `<h2>${t[0]}</h2><p>${t[1]}</p><p class="note" id="err"></p><button class="go" id="again">Try again</button>${kind === 'denied' && N ? '<button class="alt" id="set">Open phone settings</button>' : ''}<button class="alt" id="tch">Play by touch</button>`);
+  page('page', `<h2>${t[0]}</h2><p>${t[1]}</p><p class="note" id="err"></p><button class="go" id="again">Try again</button>${kind === 'denied' && N ? '<button class="alt" id="set">Open phone settings</button>' : ''}<div class="row"><button class="alt" id="tch">Play by touch</button><button class="alt" id="hm">Home</button></div>`);
   if (e && kind !== 'denied') $('#err').textContent = 'Details: ' + String(e.message || e).slice(0, 160);
-  $('#again').onclick = begin; $('#tch').onclick = byTouch; if ($('#set')) $('#set').onclick = () => N.settings();
+  $('#hm').onclick = home; $('#again').onclick = () => camera(G.then); $('#tch').onclick = back ? () => { byTouch(true); } : () => byTouch(); if ($('#set')) $('#set').onclick = () => N.settings();
 }
 
 /* ---------- screens ---------- */
@@ -201,14 +207,15 @@ const choice = (d, t) => `<button data-d="${d}" aria-pressed="${d === String(G.d
 const picker = () => row('Still', ['10', '25', '50']) + row('Moving', ['move10', 'move', 'move50']);
 function pickers(then) { document.querySelectorAll('.dist button').forEach(b => { b.onclick = () => { const d = RANGES[b.dataset.d].m ? b.dataset.d : +b.dataset.d; if (d === G.dist) return; G.dist = d; G.roll = 0; store.set('dist', d); scene.setRange(d); sfx.tick(); document.querySelectorAll('.dist button').forEach(q => q.setAttribute('aria-pressed', String(q === b))); then(); }; }); }
 /** Puts away any match, the camera and stray arrows, and goes back to the round you chose. */
-function tidy() { G.match = null; G.turn = ''; G.pending = false; G.flying = false; G.close = false; if (tracker) tracker.stop(); $('#cam').classList.remove('on', 'seen', 'held'); G.hand = null; const d = store.get('dist', 10); G.dist = RANGES[d] ? d : 10; scene.setRange(G.dist); G.scores = []; centre(); }
+function tidy() { G.run++; G.match = null; G.turn = ''; G.pending = false; G.flying = false; G.close = false; if (tracker) tracker.stop(); $('#cam').classList.remove('on', 'seen', 'held'); G.hand = null; const d = store.get('dist', 10); G.dist = RANGES[d] ? d : 10; scene.setRange(G.dist); G.scores = []; centre(); }
 function home() {
   tidy(); const c = store.get('cup', null), on = c && mine(c);
   page('home', `<h1>Handbow</h1>${picker()}<button class="go" id="go">Pick up the bow</button><button class="alt" id="tch">Play by touch</button><div class="row"><button class="alt" id="vs">Play an opponent</button><button class="alt cupgo" id="wc">${CUP}<span>World Championship${on ? `<small>${ROUNDS[c.round]}</small>` : ''}</span></button></div><p class="note">The camera picture never leaves your phone.</p>`);
   pickers(centre); $('#go').onclick = begin; $('#tch').onclick = byTouch; $('#vs').onclick = foes; $('#wc').onclick = cup;
 }
 const begin = () => camera(() => (G.match ? playMatch() : play()));
-function byTouch() { wake(); if (tracker) tracker.stop(); $('#cam').classList.remove('on'); G.touch = true; G.hand = null; G.match ? playMatch() : play(); }
+/** carry: go on with the round you were in the middle of. */
+function byTouch(carry) { wake(); if (tracker) tracker.stop(); $('#cam').classList.remove('on'); G.touch = true; G.hand = null; G.match ? playMatch() : carry === true ? back2play() : play(); }
 
 /** Choose who to shoot against, easiest first. */
 const typical = {}; function usual(o, k) { const d = metres(k), i = o.name + k; if (!typical[i]) { let t = 0; for (let n = 0; n < 400; n++) t += six(o.sway * (RANGES[k].m ? 1.2 : 1), d); typical[i] = Math.round(t / 400); } return typical[i]; }
@@ -232,7 +239,7 @@ function cup() {
   }
   const o = versus(c), tie = m => `<div class="tie${m.p.includes(ME) ? ' me' : ''}">${[0, 1].map(i => `<span class="${m.s ? (winner(m) === m.p[i] ? 'win' : 'lost') : ''}">${face(m.p[i])}<b>${first(m.p[i])}</b><i>${m.s ? m.s[i] : ''}</i></span>`).join('')}${m.off !== undefined && m.s ? '<small>Shoot-off</small>' : ''}</div>`;
   const list = `<div class="draw">${c.rounds.map((r, i) => `<section${i === c.round && !c.champion ? ' class="now"' : ''}><h3>${ROUNDS[i]}</h3><div>${r.map(tie).join('')}</div></section>`).join('')}</div>`;
-  if (c.champion) { const me = c.champion === ME; if (me) setTimeout(() => sfx.clap(3.4), 200); page('page', `<div id="cup" class="star">${CUP}${face(c.champion)}</div><h2>${me ? 'You’re World Champion!' : `${who(c.champion).name} is World Champion`}</h2><p>${me ? `You beat ${c.rounds.map(r => first(r.find(m => m.p.includes(ME)).p.find(n => n !== ME))).join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : `You went out in ${c.out ? 'the ' : ''}${ROUNDS[c.out].toLowerCase()}.`}</p><button class="go" id="new">New championship</button>${list}<button class="alt" id="hm">Home</button>`); $('#new').onclick = () => save(null); bye(); return; }
+  if (c.champion) { const me = c.champion === ME; page('page', `<div id="cup" class="star">${CUP}${face(c.champion)}</div><h2>${me ? 'You’re World Champion!' : `${who(c.champion).name} is World Champion`}</h2><p>${me ? `You beat ${c.rounds.map(r => first(r.find(m => m.p.includes(ME)).p.find(n => n !== ME))).join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : `You went out in ${c.out ? 'the ' : ''}${ROUNDS[c.out].toLowerCase()}.`}</p><button class="go" id="new">New championship</button>${list}<button class="alt" id="hm">Home</button>`); $('#new').onclick = () => save(null); bye(); return; }
   if (!o) { page('page', `<div id="cup"></div><h2>You’re out</h2><p>You went out in ${c.out ? 'the ' : ''}${ROUNDS[c.out].toLowerCase()}. Watch who goes on to win it, or start again.</p><button class="go" id="next">Play the ${ROUNDS[c.round].toLowerCase()}${c.round < 3 ? 's' : ''}</button><button class="alt" id="new">New championship</button>${list}<button class="alt" id="hm">Home</button>`); $('#next').onclick = () => save(advance(c)); $('#new').onclick = () => save(null); bye(); return; }
   const m = c.match, begun = m && (m.leg || m.legs[0].you.length), go = f => () => { G.match = versusMatch(o, SHOOT[c.round], true, c.round, c.match); f(); };
   page('page', `<div id="cup" class="next">${face(o.name)}<div><h2>${ROUNDS[c.round]}</h2><p>You v <b>${o.name}</b><br>${PLAN[c.round].replace(/^./, x => x.toUpperCase())}${begun ? `. So far: you ${sum(m.legs.flatMap(l => l.you))}, ${o.first} ${sum(m.legs.flatMap(l => l.them))}` : ''}</p></div></div><button class="go" id="go">${begun ? 'Carry on' : 'Pick up the bow'}</button><div class="row"><button class="alt" id="tch">Play by touch</button><button class="alt" id="hm">Home</button></div>${list}<button class="alt" id="new">Start a new championship</button>`);
@@ -244,25 +251,29 @@ const STEP = {
   pull: ['Pull right back', 'Keep your hand closed. Bring it back towards your cheek and hold it there for a second.'],
 };
 function steps() {
-  if (!G.match) { scene.collect(); G.scores = []; } setUp = new SetUp((n, cal, h) => { sfx.tick(); buzz(1); if (n === 'loose') { G.cal = cal; store.set('cal', cal); string.cal = cal; G.match ? playMatch() : play(h); } else drawStep(); });
+  setUp = new SetUp((n, cal, h) => { sfx.tick(); buzz(1); if (n === 'loose') { G.cal = cal; store.set('cal', cal); string.cal = cal; G.match ? playMatch() : midway() ? back2play() : play(h); } else drawStep(); });
   G.mode = 'setup'; drawStep();
 }
 function drawStep() {
   const n = ['grab', 'pull'].indexOf(setUp.step), s = STEP[setUp.step];
-  page('setup', `<h2>${s[0]}</h2><p>${s[1]}</p><p class="why" id="why"></p><div class="meter"><b id="fill"></b></div><button class="alt" id="quit">Step ${n + 1} of 2. Cancel</button>`); $('#quit').onclick = home;
+  page('setup', `<h2>${s[0]}</h2><p>${s[1]}</p><p class="why" id="why"></p><div class="meter"><b id="fill"></b></div><button class="alt" id="quit">Step ${n + 1} of 2. Cancel</button>`); $('#quit').onclick = () => options();
 }
 function showStep() { if (G.mode !== 'setup' || !$('#fill')) return; $('#fill').style.transform = `scaleX(${setUp.fill})`; const w = setUp.why ? (tracker.dark ? 'It’s too dark to see your hand.' : 'I can’t see your hand yet.') : ''; if ($('#why').textContent !== w) $('#why').textContent = w; }
 
 /** Everything set back to the start, ready to shoot. */
-function ready() { scene.collect(); G.flying = false; G.close = false; G.pending = false; G.turn = ''; G.drawn = 0; G.tip = 0; string.cal = reach(G.cal); G.began = performance.now(); G.demo0 = 0; string.feel = G.opt.feel; string.busy = false; string.drop(); string.state = 'away'; centre(); }
+function ready() { G.run++; scene.collect(); G.flying = false; G.close = false; G.pending = false; G.turn = ''; G.drawn = 0; G.tip = 0; string.cal = reach(G.cal); G.began = performance.now(); G.demo0 = 0; string.feel = G.opt.feel; string.busy = false; string.drop(); string.state = 'away'; centre(); }
 function play(holding) {
   G.match = null; ready(); wind.round(); wind.cap = RANGES[G.dist].breeze || 8; G.scores = []; card();
   page('play', ''); if (RANGES[G.dist].m && (G.touch || G.shots > 2)) say(`Follow the target, and aim ${{ 10: 'just', 25: 'a little', 50: 'well' }[metres(G.dist)]} ahead of it.`, 3600); if (holding && holding.zg) string.hold(performance.now(), holding.zg, holding.top, holding.rest); else if (wind.on && (G.touch || G.shots > 2) && G.dist !== 10 && !RANGES[G.dist].m && Math.abs(Math.sin(wind.way)) > 0.42 && wind.base > 2) { const w = Math.sin(wind.way) > 0 ? 'left' : 'right'; say(`Wind from the ${w}. Aim a little ${w}.`, 3200); } 
 }
 function finish() {
   const s = G.scores.reduce((a, b) => a + b, 0), was = G.best[G.dist] || 0, top = s > was; if (top) { G.best[G.dist] = s; store.set('bests', G.best); }
-  page('end', `<div class="score"><b>${s}</b><h2>out of 60<br>${RANGES[G.dist].m ? `moving, ${metres(G.dist)} m` : `at ${G.dist} metres`}</h2></div><p>${top ? 'Your best yet in this round.' : 'Your best here is ' + was + '.'}</p><div class="rings">${G.scores.map(n => `<span class="c${n}">${n || '–'}</span>`).join('')}</div>${picker()}<button class="go" id="re">Shoot six more</button><div class="row"><button class="alt" id="op">Options</button><button class="alt" id="hm">Home</button></div>`);
-  pickers(() => {}); $('#re').onclick = () => { wake(); play(); }; $('#op').onclick = () => options(finish); $('#hm').onclick = home;
+  scorePage({ s, was, top, k: G.dist, l: G.scores });
+}
+/** The result of a round. Coming back to it from Options never counts it again. */
+function scorePage(R) {
+  const { s, was, top, k, l } = R; page('end', `<div class="score"><b>${s}</b><h2>out of 60<br>${RANGES[k].m ? `moving, ${metres(k)} m` : `at ${k} metres`}</h2></div><p>${top ? 'Your best yet in this round.' : 'Your best here is ' + was + '.'}</p><div class="rings">${l.map(n => `<span class="c${n}">${n || '–'}</span>`).join('')}</div>${picker()}<button class="go" id="re">Shoot six more</button><div class="row"><button class="alt" id="op">Options</button><button class="alt" id="hm">Home</button></div>`);
+  pickers(() => {}); $('#re').onclick = G.touch ? byTouch : begin; $('#op').onclick = () => options(() => scorePage(R)); $('#hm').onclick = home;
 }
 let backTo = null;
 function options(from) {
@@ -272,6 +283,8 @@ function options(from) {
   document.querySelectorAll('.pick button').forEach(b => { b.onclick = async () => { const k = b.dataset.k, v = k === 'sound' || k === 'wind' ? b.dataset.v === 'true' : b.dataset.v; if (o[k] === v) return; o[k] = v; store.set('opt', o); sound.on = o.sound; wind.on = o.wind; string.feel = o.feel; const y = $('#sheet').scrollTop; options(); $('#sheet').scrollTop = y; if (k === 'track' && tracker) await tracker.use(v); }; });
   $('#ok').onclick = () => { wake(); const f = backTo || home; f(); }; $('#hm').onclick = home; if ($('#cal')) $('#cal').onclick = () => camera(steps);
 }
+/** In the middle of a round on your own. */
+const midway = () => !G.match && G.scores.length > 0 && G.scores.length < ARROWS;
 function resume() { if (!G.touch && (!tracker || !tracker.stream)) return camera(back2play); back2play(); }
 function back2play() { page('play', ''); string.drop(); string.state = 'away'; G.drawn = 0; card(); if (G.pending) proceed(); else if (!G.match && G.scores.length >= ARROWS && !G.flying) finish(); }
 $('#menu').onclick = () => { if (G.mode === 'play' && !(G.match && G.flying)) options(resume); };
@@ -293,7 +306,7 @@ function tick(now) {
   const live = G.mode === 'play', held = live && (G.touch ? !!drag.on : string.state === 'held');
   if (held) sfx.draw(G.shown); const q = held ? Math.floor(G.shown * 4 + 0.08) : 0; if (q > step25) buzz(q === 4 ? 1 : 0); step25 = q;
   if (!G.close && RANGES[G.dist].m) { const R = RANGES[G.dist], a = where(G.roll, R).leg; G.roll += dt; if (live && where(G.roll, R).leg !== a) sfx.clunk(); }
-  wind.step(dt, held || G.flying); dials(live); breeze(live && !G.asleep ? wind.speed / 8 : 0);
+  wind.step(dt, held || (G.flying && G.turn !== 'them')); dials(live); breeze(live && !G.asleep ? wind.speed / 8 : 0);
   const dm = live && !G.touch ? demo(now) : { show: false, pull: 0 };
   const them = live && G.turn === 'them'; body.classList.toggle('theirs', them); if (live && G.match) foe.frame(now, dt);
   scene.frame({ watch: them, roll: G.roll, demo: dm, near: live && !G.touch && !G.flying ? string.near : 0, ready: live && !G.flying && !held && !G.touch && G.scores.length < quota(), wind, yaw: G.yaw, pitch: G.pitch, draw: held ? G.shown : dm.show ? dm.pull : 0, held, nocked: (live && !G.flying && !dm.gone && G.scores.length < quota()) || G.mode === 'home', hand: live && !G.touch ? G.hand : null, close: G.close && live, hero: G.mode === 'home', bare: them || (!live && G.mode !== 'home' && G.mode !== 'load'), dt, t: now });
@@ -312,16 +325,16 @@ function dials(live) {
 addEventListener('resize', () => scene && scene.size());
 
 window.HB = {
-  G, string, wind, foe, get tracker() { return tracker; }, scene,
+  G, string, wind, foe, get tracker() { return tracker; }, scene, sound: state,
   insets(t, b) { document.documentElement.style.setProperty('--top', t + 'px'); document.documentElement.style.setProperty('--bot', b + 'px'); },
   onPause() { G.asleep = true; sleep(); G.woke = !!(tracker && tracker.stream) || G.mode === 'load'; if (tracker) tracker.stop(); string.drop(); drag.on = false; G.drawn = 0; },
-  onResume() { if (!G.asleep) return; G.asleep = false; if (!G.touch && G.woke && (G.mode === 'play' || G.mode === 'setup')) { tracker.start().catch(e => trouble('camera', e)); } },
-  back() { if (G.mode === 'home' || G.mode === 'boot') return false; if (G.mode === 'play') { if (G.turn !== 'them' && !(G.match && G.flying)) options(resume); return true; } if (G.mode === 'page' && $('#ok')) { $('#ok').click(); return true; } home(); return true; },
+  onResume() { if (!G.asleep) return; G.asleep = false; wake(); if (!G.touch && G.woke && tracker && (G.mode === 'play' || G.mode === 'setup')) { tracker.start().catch(e => { if (G.mode === 'play' || G.mode === 'setup') trouble(e.name === 'NotAllowedError' ? 'denied' : 'camera', e); }); } },
+  back() { if (G.mode === 'home' || G.mode === 'boot' || G.dead) return false; if (G.mode === 'setup') { options(); return true; } if (G.mode === 'play') { if (G.turn !== 'them' && !(G.match && G.flying)) options(resume); return true; } if (G.mode === 'page' && $('#ok')) { $('#ok').click(); return true; } home(); return true; },
 };
-if (!scene) page('page', '<h2>This phone can’t draw the range</h2><p>Updating “Android System WebView” in the Play Store usually fixes this.</p>');
+if (!scene) { G.dead = true; page('page', '<h2>This phone can’t draw the range</h2><p>Updating “Android System WebView” in the Play Store usually fixes this.</p>'); }
 else {
   page('boot', '<h1>Handbow</h1><div class="meter"><b id="ld"></b></div>'); const b = $('#ld'); b.style.transition = 'transform 2.5s cubic-bezier(.1,.7,.3,1)'; requestAnimationFrame(() => { b.style.transform = 'scaleX(.9)'; });
-  scene.K = G.dist; scene.ready.then(() => { last = performance.now(); requestAnimationFrame(tick); home(); }, e => { console.warn(e); page('page', '<h2>The range didn’t load</h2><p>Close Handbow and open it again. If that doesn’t help, install the latest version again.</p>'); $('#sheet').insertAdjacentHTML('beforeend', `<p>Details: ${String(e.message || e).slice(0, 120)}</p>`); });
+  scene.K = G.dist; scene.ready.then(() => { last = performance.now(); requestAnimationFrame(tick); home(); }, e => { console.warn(e); G.dead = true; page('page', '<h2>The range didn’t load</h2><p>Close Handbow and open it again. If that doesn’t help, install the latest version again.</p>'); $('#sheet').insertAdjacentHTML('beforeend', `<p>Details: ${String(e.message || e).slice(0, 120)}</p>`); });
 }
-document.addEventListener('visibilitychange', () => { if (!N) document.hidden ? HB.onPause() : HB.onResume(); });
+document.addEventListener('visibilitychange', () => { if (!N) document.hidden ? window.HB.onPause() : window.HB.onResume(); });
 if (N) N.ready();

@@ -8,6 +8,7 @@ export function wake() {
   }
   if (ac.state === 'suspended') ac.resume();
 }
+export const state = () => (ac ? ac.state : 'none');
 export function sleep() { if (ac && ac.state === 'running') ac.suspend(); }
 let air = null;
 /** A breath of wind, louder as it freshens. */

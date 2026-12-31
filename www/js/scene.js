@@ -145,13 +145,16 @@ export class Scene {
     this.near = new T.Scene(); this.eye = new T.PerspectiveCamera(56, 1, 0.02, 5);
     this.shut = new T.PerspectiveCamera(33, 1, 0.1, 200); this.shut.rotation.order = 'YXZ'; this.shut.position.set(1.15, 1.95, -14.5); this.shut.rotation.set(-0.1, 0.318, 0);
     this.arrows = []; this.draw = 0; this.kick = 0; this.sway = V(); this.held = 0; this.free = V(0, -0.3, -0.4); this.fade = 0; this.jolt = 0; this.push = 0; this.ok = false; this.K = 25; this.tx = this.was = this.tv = 0; this.carry = 0; this.wind = { x: 0, z: 0, speed: 0 }; this.D = 25; this.size();
-    this.ready = this.build();
+    this.ready = this.build(canvas);
   }
 
-  async build() {
+  /** Lights everything from the sky picture. */
+  relight() { const pm = new T.PMREMGenerator(this.r); this.world.environment = this.near.environment = pm.fromEquirectangular(this.sky).texture; pm.dispose(); this.sky.dispose(); }
+
+  async build(canvas) {
     const [mw, ...cuts] = await Promise.all([tex('mover_wheel'), ...[10, 25, 50].flatMap(d => ['cart', 'rail', 'shadow'].map(n => tex(`mover_${n}${d}`)))]);
     const [p10, p25, p50, base, inset, bm, im, close, env, lt, rt, bow, bowN, bowR, lea, leaN, leaR, fea, ban] = await Promise.all([tex('target_10'), tex('target_25'), tex('target_50'), tex('range'), tex('range_near'), tex('range_m'), tex('range_near_m'), tex('close'), get(new HDRLoader(), 'sky.hdr'), get(new GLTFLoader(), 'glove_left.glb'), get(new GLTFLoader(), 'glove_right.glb'), tex('bow', { col: true }), tex('bow_n'), tex('bow_r'), tex('leather', { col: true, rep: 6 }), tex('leather_n', { rep: 6 }), tex('leather_r', { rep: 6 }), tex('feather', { col: true }), tex('banner', { col: true })]);
-    env.mapping = T.EquirectangularReflectionMapping; const pm = new T.PMREMGenerator(this.r), e = pm.fromEquirectangular(env).texture; pm.dispose(); env.dispose(); this.world.environment = this.near.environment = e; this.near.environmentIntensity = 1.05; this.world.environmentIntensity = 1.7;
+    env.mapping = T.EquirectangularReflectionMapping; this.sky = env; this.relight(); canvas.addEventListener('webglcontextrestored', () => this.relight()); this.near.environmentIntensity = 1.05; this.world.environmentIntensity = 1.7;
     arrowKit = arrowParts(fea); this.buildWorld(base, inset, bm, im, close, ban, { 10: p10, 25: p25, 50: p50 }, mw, cuts); this.buildBow(bow, bowN, bowR, lea, leaN, leaR);
     const leather = Std({ map: lea, normalMap: leaN, roughnessMap: leaR, normalScale: new T.Vector2(0.75, 0.75), vertexColors: true, roughness: 1 }), wool = Std({ vertexColors: true, ...cloth() }), thread = Std({ vertexColors: true, roughness: 0.7 });
     this.gloves = [lt, rt].map(g => { const q = new Glove(g); q.skins.forEach(s => { s.material = { leather, wool, thread }[s.material.name.replace(/\..*/, '')] || leather; }); this.near.add(q.g); q.g.visible = false; return q; });
@@ -228,7 +231,7 @@ export class Scene {
     this.arrow.visible = s.nocked; this.arrow.position.set(-0.001, 0.012, nock.z);
 
     // The string answers your hand: a soft pulse when it is waiting, brighter as you close, a flash when you have it.
-    this.nearness += ((s.held ? 0 : s.near || 0) - this.nearness) * k(14); if (s.held && !this.was) this.snap = 1; this.was = s.held; this.snap *= Math.exp(-5 * dt); const N1 = this.nearness, wait = s.ready ? 0.16 + 0.08 * Math.sin(T1 * 4) : 0, lit = Math.max(wait, N1);
+    this.nearness += ((s.held ? 0 : s.near || 0) - this.nearness) * k(14); if (s.held && !this.gripped) this.snap = 1; this.gripped = s.held; this.snap *= Math.exp(-5 * dt); const N1 = this.nearness, wait = s.ready ? 0.16 + 0.08 * Math.sin(T1 * 4) : 0, lit = Math.max(wait, N1);
     this.halo.position.copy(nock); this.halo.material.opacity = clamp(lit * 0.85 + this.snap, 0, 1); this.halo.scale.setScalar(0.10 + 0.12 * N1 + 0.34 * (this.snap > 0.01 ? 1 - this.snap : 0)); this.halo.visible = this.halo.material.opacity > 0.01; this.cordMat.emissiveIntensity = lit * 0.9 + this.snap * 1.4 + (s.held ? 0.12 : 0);
 
     // Your hand, or a ghost showing the move while yours is out of sight.

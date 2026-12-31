@@ -39,6 +39,9 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity implements SensorEventListener {
     /** Not a real website: every request to it is answered from the files inside the app. */
@@ -54,6 +57,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private boolean leanOnly;
     private volatile String aimNow = "";
     private PermissionRequest waiting;
+    /** Saves are written one at a time, in order, off to one side, so the game never waits for them. */
+    private static final ExecutorService DISK = Executors.newSingleThreadExecutor();
+    private static final ConcurrentHashMap<String, String> SAVED = new ConcurrentHashMap<String, String>();
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override protected void onCreate(Bundle state) {
@@ -225,6 +231,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         /** How the phone is turned, "x,y,z,w", or "x,y,z" of gravity on a phone with no turning sensor. */
         @JavascriptInterface public String aim() { return aimNow; }
         @JavascriptInterface public String load(String k) {
+            String now = SAVED.get(k);
+            if (now != null) return now;
             File f = data(k);
             if (!f.isFile()) return null;
             try {
@@ -238,7 +246,12 @@ public class MainActivity extends Activity implements SensorEventListener {
             } catch (IOException e) { return null; }
         }
         /** Writes to a spare file first, so a crash can never leave a half-written save. */
-        @JavascriptInterface public synchronized void save(String k, String v) {
+        @JavascriptInterface public void save(final String k, final String v) {
+            if (v == null) return;
+            SAVED.put(k, v);
+            DISK.execute(new Runnable() { @Override public void run() { write(k, v); } });
+        }
+        private void write(String k, String v) {
             File f = data(k), t = new File(f.getPath() + ".tmp");
             try {
                 FileOutputStream o = new FileOutputStream(t);

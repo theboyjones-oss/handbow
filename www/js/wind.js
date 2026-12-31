@@ -15,7 +15,7 @@ export class Wind {
   /** steady: hold still while the bow is drawn, so nothing changes under your aim. */
   step(dt, steady) {
     if (!steady) this.t += dt; const g = Math.sin(this.t * 0.7) * 0.6 + Math.sin(this.t * 1.7 + 1) * 0.4, k = 1 - Math.exp(-dt * 1.6);
-    if (steady) return; const v = this.on ? clamp(this.base * (1 + 0.07 * g), 0, TOP) * this.cap / TOP : 0;
+    if (!this.on) { this.speed = 0; return; } if (steady) return; const v = clamp(this.base * (1 + 0.07 * g), 0, TOP) * this.cap / TOP;
     this.speed += (v - this.speed) * k; this.heading = wrap(this.heading + wrap(this.way + 0.05 * Math.sin(this.t * 0.45) - this.heading) * k);
   }
   get x() { return this.speed * Math.sin(this.heading); }          // mph to the right
